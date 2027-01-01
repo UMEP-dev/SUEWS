@@ -14,6 +14,9 @@ already stops the configuration for it. ``suews validate`` and the check before 
 ask for that. Loading does not, as it takes a configuration that is still being filled
 in.
 
+What stands in a forcing file is judged where the file is read, for each file by itself
+(:func:`decide_on_file`).
+
 ``suews validate`` judges a file once (:func:`judging_once`), and once more after it was
 corrected. The model that it builds on the way is not judged again, and the functions
 that have nothing to add to the rules (:data:`REPLACED`) are not run.
@@ -21,7 +24,7 @@ that have nothing to add to the rules (:data:`REPLACED`) are not run.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
+from collections.abc import Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -54,6 +57,7 @@ __all__ = [
     "Beside",
     "DecidingRules",
     "Told",
+    "decide_on_file",
     "is_told",
     "judge_rules",
     "judged_once",
@@ -122,7 +126,16 @@ _ABOVE_ZERO = Beside(
     "thermal_layers_positive", "must be positive in every thermal", "value.out_of_range"
 )
 
+_FORCING_LIMITS = Beside(
+    # The function counts a row without a value among those outside the limits.
+    "forcing_data",
+    r"outliers are found at|Wind speed \(`U`\) must be >=",
+    "forcing.invalid",
+)
+
 STANDS_BESIDE: Mapping[str, Beside] = {
+    "forcing_value_within_limits": _FORCING_LIMITS,
+    "forcing_driver_in_every_row": _FORCING_LIMITS,
     "roughness_length_below_displacement": Beside(
         "roughness_length_order", "", "value.wrong_order"
     ),
@@ -1003,6 +1016,27 @@ def _report_on(subject: SUEWSConfig | Mapping[str, Any]) -> Report:
             while len(_REPORTS) > _REPORTS_KEPT:
                 del _REPORTS[next(iter(_REPORTS))]
     return report
+
+
+def decide_on_file(
+    said: Sequence[str], document: Mapping[str, Any], facts: Mapping[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Return what the rules find in one forcing file, and what of *said* still counts.
+
+    *said* are the texts of a function about the file. The rules on a file are judged on
+    its *facts*, with the *document* beside them. A text stays unless a rule with its
+    words was judged, so that a rule on one subject leaves what is said of all others.
+    """
+    from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
+    from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
+
+    rules = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
+    report = check_config(document, rules=rules, files=facts)
+    settled = {STANDS_BESIDE[done.rule].words for done in report.judged}
+    return (
+        [found.message for found in report.findings if found.rule],
+        [text for text in said if not any(says(text, words) for words in settled)],
+    )
 
 
 def refused_values(

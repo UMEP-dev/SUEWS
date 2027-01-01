@@ -1,0 +1,32 @@
+# Rules on what stands in the forcing file. Each is judged for one file at a time. A file
+# that lacks a needed column, or whose times have gaps or are out of order, is refused
+# where it is read and does not come here.
+- name: forcing_value_within_limits
+  condition: forcing.column.rows_outside <= 0
+  message: >-
+    In {forcing.file.name}, column {forcing.column.name} has values outside its limits
+    ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, the first in line
+    {forcing.column.line_outside}. The values of the column go from
+    {forcing.column.smallest} to {forcing.column.largest}. Correct them, and check that
+    the column has this unit.
+  gives: cannot run
+  source: >-
+    No paper. The limits are those of supy/data_model/forcing/variables.py. Without wind
+    the model would divide by zero
+  passes:
+  - forcing.column.rows_outside: 0
+  fails:
+  - {forcing.column.rows_outside: 2, forcing.column.line_outside: 7}
+
+- name: forcing_driver_in_every_row
+  condition: forcing.driver.rows_missing <= 0
+  message: >-
+    In {forcing.file.name}, column {forcing.driver.name} has rows without a value. Rows:
+    {forcing.driver.rows_missing}, the first in line {forcing.driver.line_missing}.
+    Every run needs this column, so fill these gaps.
+  gives: cannot run
+  source: No paper. The model has no other source for these values
+  passes:
+  - forcing.driver.rows_missing: 0
+  fails:
+  - {forcing.driver.rows_missing: 1, forcing.driver.line_missing: 30}

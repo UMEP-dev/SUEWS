@@ -11,6 +11,15 @@ from typing import Any
 
 import yaml
 
+from supy._load import (  # ruff: ignore[import-private-name]
+    load_SUEWS_Forcing_met_df_yaml,
+)
+from supy.data_model.validation.forcing_facts import (
+    DRIVERS,
+    WITH_LIMITS,
+    fact_names,
+    forcing_facts,
+)
 from supy.data_model.validation.read_conditions import pattern_of
 from supy.data_model.validation.rule_binding import places_in_file
 from supy.data_model.validation.rule_check import check_config
@@ -20,6 +29,27 @@ from supy.data_model.validation.rule_check import check_config
 def _sample() -> dict[str, Any]:
     path = files("supy") / "sample_data" / "sample_config.yml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def sample_facts() -> dict[str, Any]:
+    """Return the facts about the forcing file of the sample. Do not change them."""
+    path = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
+    return forcing_facts(load_SUEWS_Forcing_met_df_yaml(str(path)), path)
+
+
+def facts_for(example: dict[str, Any]) -> dict[str, Any]:
+    """Return the facts that an example of a rule gives about a forcing file.
+
+    One of ``forcing.column`` or ``forcing.driver`` is given to each such column.
+    """
+    given = {}
+    for name, value in example.items():
+        before, _, fact = name.rpartition(".")
+        each = {"forcing.column": WITH_LIMITS, "forcing.driver": DRIVERS}.get(before)
+        names = [f"forcing.{column}.{fact}" for column in each or ()] or [name]
+        given |= {name: value for name in names if name in fact_names()}
+    return given
 
 
 def place(config: Any, path: str) -> tuple[Any, Any]:
@@ -64,8 +94,10 @@ def sample_for(example: dict[str, Any]) -> dict[str, Any]:
     A number for a daily profile stands for all its steps, also where one step is given
     too. ``walls[i].alb`` takes a list with a value for each layer, and the sample then
     has as many of these layers. ``all_sites[i].lat`` does the same for sites, which are
-    then numbered from 1. A block that the sample does not have is added.
+    then numbered from 1. A block that the sample does not have is added. What it says
+    about the forcing file is left out (:func:`facts_for`).
     """
+    example = {n: v for n, v in example.items() if not facts_for({n: v})}
     config = copy.deepcopy(_sample())
     # What all sites have in common before what sets them apart.
     order = sorted(example, key=lambda n: (n.startswith("all_sites"), n.count(".")))
@@ -99,7 +131,11 @@ def judged_as(bounds: Sequence[Any], example: dict[str, Any]) -> str:
     """
     document = sample_for(example)
     rules = tuple(bounds)
-    if any(found.rule for found in check_config(document, rules=rules).findings):
+    facts = {**sample_facts(), **facts_for(example)}
+    if any(
+        found.rule
+        for found in check_config(document, rules=rules, files=facts).findings
+    ):
         return "fails"
     places = {
         place.replace("[i]", ".*") for n in example for place in places_in_file(n)
@@ -115,7 +151,7 @@ def judged_as(bounds: Sequence[Any], example: dict[str, Any]) -> str:
     ]
     shared = set.intersection(*named) if len(rules) > 1 else set()
     about = [b for b, own in zip(rules, named, strict=True) if (own - shared) & given]
-    judged = check_config(document, rules=tuple(about) or rules).judged
+    judged = check_config(document, rules=tuple(about) or rules, files=facts).judged
     return "passes" if judged else "skips"
 
 

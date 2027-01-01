@@ -372,6 +372,11 @@ def _judge(
         for name, outcome in found.items()
         if outcome.state == "value"
     }
+    known |= {
+        name: "none" if fact.state == "off" else fact.value
+        for name, a in bound.shows.items()
+        for fact in (values.outcome(a),)
+    }
     open_: list[str] = []
     for part in rule.applies:
         if waits := [a for name in part.names for a in found[name].blocked_by]:
@@ -462,6 +467,7 @@ def check_config(
     *,
     rules: tuple[BoundRule, ...] | None = None,
     saved: SavedStates | None = None,
+    files: Mapping[str, Any] | None = None,
 ) -> Report:
     """Judge the rules on a configuration.
 
@@ -474,6 +480,9 @@ def check_config(
     saved : mapping, optional
         The values that a run goes on from, by ``gridiv`` and surface
         (``saved_state.read_saved_states``).
+    files : mapping, optional
+        The facts about a file that the configuration names
+        (``forcing_facts.forcing_facts``). Without them no rule on a file is judged.
 
     Returns
     -------
@@ -481,7 +490,8 @@ def check_config(
         The outcome, all findings, and the rules that could not be judged.
     """
     rules = compile_rules() if rules is None else rules
-    values = RunValues(normalise_config(document).data, saved, strict=True)
+    data = normalise_config(document).data
+    values = RunValues(data, saved, files=files, strict=True)
     faults = _faults(values)
     sites = _sites(values)
     results = [
@@ -490,6 +500,7 @@ def check_config(
         for bound in rules
         # One that speaks of all sites together is judged once, at the first.
         if not (site and bound.is_for_all_sites)
+        if files or not bound.is_on_a_file
         for result in _judge(values, bound, site, faults)
     ]
     if not sites:

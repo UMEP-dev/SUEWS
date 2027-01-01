@@ -34,6 +34,7 @@ SOURCE = Path(__file__).parents[2] / "src" / "supy"
 #: Rule files whose rules have a test file of their own, which says what they name.
 NAMED_ELSEWHERE = (
     "buildings",
+    "forcing_file",
     "layer_geometry",
     "soil",
     "spartacus",

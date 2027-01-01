@@ -24,6 +24,7 @@ from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
 from ..core.read_when import NON_WATER_SURFACES
 from ..core.rule import Choice, Given, RuleError, in_list
 from ..core.rule_file import read_rules
+from .forcing_facts import DRIVERS, FORCING, FORCING_FILE, WITH_LIMITS, fact_names
 from .read_conditions import compile_activation_graph, schema_unit
 from .value_uses import PERIOD, field_kind, is_list, steps_of
 
@@ -53,7 +54,12 @@ _BESIDE = {
 #: Stands in front of what is worked out from all sites together (``value_uses`` of the
 #: configuration), and in an example, as ``all_sites[i]``, of a value of each site.
 _ALL_SITES = "all_sites"
-_SURFACES = (*NON_WATER_SURFACES, "water")
+#: What a rule can be on each of, by the word that stands for it.
+_IN_TURN = {
+    "surface": (*NON_WATER_SURFACES, "water"),
+    "column": WITH_LIMITS,
+    "driver": DRIVERS,
+}
 
 
 @dataclass(frozen=True)
@@ -62,7 +68,8 @@ class BoundRule:
 
     ``reads`` holds those of the condition, ``applies`` those of ``when``. For an entry
     of a list, such as ``a[i + 1]``, it is the address of the list. ``asked`` holds the
-    places of which the rule asks whether the file gives them.
+    places of which the rule asks whether the file gives them, and ``shows`` the facts
+    about another file that only the message names.
 
     A rule on ``each of`` several values, or for each surface, is bound once for each.
     ``rule`` is then the rule on that one alone.
@@ -72,6 +79,7 @@ class BoundRule:
     reads: Mapping[str, str]
     applies: Mapping[str, str]
     asked: Mapping[str, str] = field(default_factory=dict)
+    shows: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def is_for_all_sites(self) -> bool:
@@ -79,6 +87,11 @@ class BoundRule:
         return any(
             a.startswith("@") for a in (*self.reads.values(), *self.applies.values())
         )
+
+    @property
+    def is_on_a_file(self) -> bool:
+        """Whether the rule needs a fact about a file that the configuration names."""
+        return any(a[1:] in fact_names() for a in self.reads.values())
 
 
 def _path(name: str) -> str:
@@ -175,6 +188,8 @@ def _address(term: str) -> str:
 
 def _single(name: str, called: str) -> str:
     """Return the address of the one field or calculated value called *name*."""
+    if name in fact_names():
+        return f"@{name}"
     graph = compile_activation_graph()
     before, _, result = name.partition(".")
     if before == _ALL_SITES:
@@ -210,7 +225,9 @@ def _single(name: str, called: str) -> str:
 
 
 def _unit(address: str) -> str | None:
-    """Return the unit that a field or a calculation declares."""
+    """Return the unit that a field or a calculation declares; a fact has none."""
+    if address[1:] in fact_names():
+        return None
     if "@" in address:
         return compile_activation_graph().uses[address].declared.unit
     return schema_unit(address)
@@ -240,15 +257,16 @@ def places_in_file(name: str) -> tuple[str, ...]:
     There are several places for a name with ``surface`` in it, and for the steps of a
     daily profile. A list is given as a whole. ``[i]`` stays in the place of a value of
     each block in a list; the example gives a list of them. So does one that begins with
-    ``all_sites[i].``, with a value for each site.
+    ``all_sites[i].``, with a value for each site. A fact about the forcing file has the
+    place where that file is named.
 
     Raises
     ------
     RuleError
         For a name that is neither a value of a file nor an option of the model.
     """
-    if _is_option(name):
-        return (f"{_PHYSICS}.{name}",)
+    if _is_option(name) or _is_fact(name):
+        return (f"{_PHYSICS}.{name}" if _is_option(name) else FORCING_FILE,)
     graph = compile_activation_graph()
     before, _, inner = name.partition("[i].")
     if before == _ALL_SITES:
@@ -257,7 +275,7 @@ def places_in_file(name: str) -> tuple[str, ...]:
             raise RuleError(f"{name!r} is not one value of each site")
         return tuple(place.replace("sites[0]", "sites[i]", 1) for place in places)
     if ".surface." in name:
-        names = [name.replace(".surface.", f".{s}.") for s in _SURFACES]
+        names = [name.replace(".surface.", f".{s}.") for s in _IN_TURN["surface"]]
         found = [n for n in names if _path(n) in graph.nodes]
         if not found:
             raise RuleError(f"there is no value {name!r}")
@@ -274,6 +292,13 @@ def places_in_file(name: str) -> tuple[str, ...]:
     if steps := _steps_named(path, path) or _steps_named(path, path.rpartition(".")[0]):
         return steps
     return (_in_first_site(_path(name)),)
+
+
+def _is_fact(name: str) -> bool:
+    """Return whether *name* is a fact about a file, of one column or of each."""
+    for word, members in _IN_TURN.items():
+        name = name.replace(f"{FORCING}.{word}.", f"{FORCING}.{members[0]}.")
+    return name in fact_names()
 
 
 def _in_first_site(path: str) -> str:
@@ -318,23 +343,23 @@ def _bound(rule: Rule) -> Iterator[BoundRule]:
         for name in example:
             places_in_file(name)
     for one in rule.each or (rule,):
-        if one.is_for_surfaces:
-            yield from _on_surfaces(one)
+        if one.in_turn:
+            yield from _on_each(one, _IN_TURN[one.in_turn])
         else:
             yield _bound_once(one)
 
 
-def _on_surfaces(rule: Rule) -> Iterator[BoundRule]:
-    """Yield *rule* for each surface that has all the values it names."""
+def _on_each(rule: Rule, members: Sequence[str]) -> Iterator[BoundRule]:
+    """Yield *rule* for each surface or column that has all the values it names."""
     refused = []
-    for surface in _SURFACES:
+    for member in members:
         try:
-            yield _bound_once(rule.on(surface))
+            yield _bound_once(rule.on(member))
         except RuleError as error:
             refused.append(error)
             if "there is no " not in str(error):
                 raise
-    if len(refused) == len(_SURFACES):
+    if len(refused) == len(members):
         raise refused[0]
 
 
@@ -357,7 +382,8 @@ def _bound_once(rule: Rule) -> BoundRule:
         for name, address in reads.items():
             if "@" in address:
                 raise RuleError(f"judged_where is for given values, not for {name!r}")
-    bound = BoundRule(rule, reads, applies, _asked(rule))
+    shows = {name: _single(name, name) for name in rule.shows}
+    bound = BoundRule(rule, reads, applies, _asked(rule), shows)
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):
         raise RuleError("it speaks of all sites together and of one site")

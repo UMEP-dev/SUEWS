@@ -1708,6 +1708,7 @@ def _phase_a_forcing_check(
         str(source_path),
         physics=physics_config,
         _preloaded_user_data=forcing_snapshot,
+        document=working if physics_known else None,
     )
     forcing_deferred = False
     forcing_warnings: list[str] = []

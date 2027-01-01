@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from .applicability import canonical_switch_path
 from .deciding_rules import STANDS_BESIDE, says, site_of
+from .rule_binding import compile_rules
 from .rule_check import check_config
 
 __all__ = ["Difference", "compare", "list_differences"]
@@ -61,7 +62,8 @@ def list_differences(
         document = to_current_schema(written).document
     except YamlUpgradeError as exc:
         return [f"nothing compared: {' '.join(str(exc).split())}"]
-    differences, not_compared = compare(document, findings, judged)
+    facts = _facts_of_files(document, Path(file).parent)
+    differences, not_compared = compare(document, findings, judged, facts)
     return [
         *(
             f"{d.about}: present {d.present}, new {d.new} ({' '.join(d.message.split())})"
@@ -72,10 +74,33 @@ def list_differences(
     ]
 
 
+def _facts_of_files(document: Mapping[str, Any], folder: Path) -> list[dict[str, Any]]:
+    """Return the facts about each forcing file that *document* names and that is read."""
+    from .forcing_facts import forcing_facts  # ruff: ignore[import-outside-top-level]
+    from .pipeline import (  # ruff: ignore[import-outside-top-level]
+        structure_checks as phase_a,
+    )
+
+    control = (document.get("model") or {}).get("control")
+    _, named = phase_a._resolve_forcing_file_entry(control)
+    named = phase_a._unwrap_ref(named)
+    found = []
+    for name in named if isinstance(named, list) else [named] if named else []:
+        try:
+            path = folder / name
+            if path.is_file():
+                df_forcing = phase_a._read_forcing_file(path)
+                found.append(forcing_facts(df_forcing, path))
+        except Exception:  # The present check says why.
+            continue
+    return found
+
+
 def compare(
     document: Mapping[str, Any],
     findings: Sequence[Mapping[str, Any]],
     judged: Container[str],
+    files: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[Difference], int]:
     """Compare the rules on *document* with what the present check found on it.
 
@@ -90,6 +115,8 @@ def compare(
         The findings of the present report.
     judged : container of str
         The present rules that were judged to the end.
+    files : sequence of mapping, optional
+        The facts about each file that the configuration names.
 
     Returns
     -------
@@ -97,10 +124,17 @@ def compare(
         The differences, and the number of present findings with nothing beside them.
     """
     report = check_config(document)
+    on_a_file = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
+    of_files = [check_config(document, rules=on_a_file, files=facts) for facts in files]
     held_back = {
         (h.rule, site_of(path)) for h in report.not_checked for path in h.needs
     }
-    new = {(f.rule, site_of(*f.paths)): f for f in report.findings if f.rule}
+    new = {
+        (f.rule, site_of(*f.paths)): f
+        for each in (report, *of_files)
+        for f in each.findings
+        if f.rule
+    }
     present = {
         (rule, site): finding
         for finding in findings

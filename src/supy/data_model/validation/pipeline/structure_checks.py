@@ -10,7 +10,7 @@ from copy import deepcopy
 import io
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
@@ -41,6 +41,7 @@ from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ..applicability import flatten_valid_selectors
+from ..deciding_rules import decide_on_file, rules_decide
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
     TEN_MINUTE_PROFILE_ALIAS_GROUPS,
@@ -1261,6 +1262,7 @@ def validate_nlayer_limit(user_data: dict) -> list:
 
 def _validate_single_forcing_file(
     forcing_path: Path, yaml_dir: Path, physics: dict = None,
+    document: Mapping | None = None,
 ) -> list:
     """
     Validate a single forcing data file.
@@ -1273,6 +1275,9 @@ def _validate_single_forcing_file(
         Directory containing the YAML configuration file (used to resolve relative paths).
     physics : dict, optional
         Physics configuration dictionary for physics-specific validation (default is None).
+    document : mapping, optional
+        The configuration. With ``SUEWS_VALIDATOR=graph`` the rules kept as data then
+        decide on the file where they stand beside what ``check_forcing`` says.
 
     Returns
     -------
@@ -1301,14 +1306,13 @@ def _validate_single_forcing_file(
     # Import check_forcing and loader from supy
     try:
         from supy._check import check_forcing
-        from supy._load import load_SUEWS_Forcing_met_df_yaml
     except ImportError as e:
         forcing_errors.append(f"Cannot import required functions from supy: {str(e)}")
         return forcing_errors
 
     # Load forcing data using the proper loader
     try:
-        df_forcing = load_SUEWS_Forcing_met_df_yaml(str(forcing_path))
+        df_forcing = _read_forcing_file(forcing_path)
     except Exception as e:
         forcing_errors.append(
             f"In '{forcing_path.name}': Failed to read forcing file: {str(e)}"
@@ -1319,6 +1323,17 @@ def _validate_single_forcing_file(
     try:
         with _mute_supy_logs():
             issues = check_forcing(df_forcing, fix=False, physics=physics)
+            # The rows of a directory come from several files and have no facts.
+            if document is not None and rules_decide() and forcing_path.is_file():
+                from ..forcing_facts import forcing_facts
+
+                try:
+                    facts = forcing_facts(df_forcing, forcing_path)
+                    found, issues = decide_on_file(issues or [], document, facts)
+                except Exception as e:  # What the function says counts all the same.
+                    found = [f"In '{forcing_path.name}': The rules failed: {e}"]
+                # A rule names the file by itself.
+                forcing_errors.extend(found)
             if issues:
                 # Clean up error messages: remove extra whitespace and newlines, clarify indices
                 cleaned_issues = []
@@ -1423,7 +1438,9 @@ def _control_tstep(control: dict) -> int | None:
     return tstep if tstep is not None and tstep > 0 else None
 
 
-_ForcingKey = tuple[Path | tuple[Path, ...], int | None]
+#: The files, and the time step that their rows are brought to. ``read`` stands for the
+#: rows of one file as they were read.
+_ForcingKey = tuple[Path | tuple[Path, ...], int | None | Literal["read"]]
 _FORCING_FRAMES: ContextVar[dict[_ForcingKey, pd.DataFrame] | None] = ContextVar(
     "supy_validation_forcing", default=None
 )
@@ -1437,6 +1454,46 @@ def _share_forcing_frames() -> Generator[None, None, None]:
         yield
     finally:
         _FORCING_FRAMES.reset(token)
+
+
+def _read_forcing_file(path: Path) -> pd.DataFrame:
+    """Read one forcing file. Treat the result as read-only.
+
+    It is shared within one validation, so that the file is read once.
+    """
+    from supy._load import load_SUEWS_Forcing_met_df_yaml
+
+    frames = _FORCING_FRAMES.get()
+    if frames is not None and (path, "read") in frames:
+        return frames[path, "read"]
+    df_forcing = load_SUEWS_Forcing_met_df_yaml(str(path))
+    if frames is not None:
+        frames[path, "read"] = df_forcing
+    return df_forcing
+
+
+def _prepare_read_forcing(
+    paths: Path | tuple[Path, ...], tstep: int | None
+) -> pd.DataFrame | None:
+    """Prepare files that were read already as ``SUEWSSimulation`` prepares them.
+
+    None where one was not, or is a directory, which a run takes in another way.
+    """
+    from supy.util._io import _combine_forcing_files, resample_forcing_df
+
+    frames = _FORCING_FRAMES.get() or {}
+    files = paths if isinstance(paths, tuple) else (paths,)
+    if any((path, "read") not in frames or path.is_dir() for path in files):
+        return None
+    read = [frames[path, "read"] for path in files]
+    if isinstance(paths, Path):
+        return resample_forcing_df(read[0], tstep_mod=tstep)
+    return _combine_forcing_files(
+        [resample_forcing_df(df_forcing, tstep_mod=None) for df_forcing in read],
+        [str(path.resolve()) for path in files],
+        tstep_mod=tstep,
+        on_conflict="error",
+    )
 
 
 def _load_forcing_frame(
@@ -1467,7 +1524,9 @@ def _load_forcing_frame(
     if frames is not None and key in frames:
         return frames[key]
 
-    if isinstance(paths, tuple):
+    if (df_forcing := _prepare_read_forcing(paths, tstep)) is not None:
+        pass
+    elif isinstance(paths, tuple):
         df_forcing = SUEWSSimulation._load_forcing_from_list(
             list(paths), tstep_mod=tstep
         )
@@ -1591,6 +1650,7 @@ def validate_forcing_data(
     physics: dict = None,
     *,
     _preloaded_user_data=_MISSING,
+    document: Mapping | None = None,
 ) -> tuple:
     """
     Validate forcing data file(s) referenced in the user YAML configuration.
@@ -1601,6 +1661,9 @@ def validate_forcing_data(
         Path to the user YAML configuration file.
     physics : dict, optional
         Physics configuration dictionary for physics-specific validation (default is None).
+    document : mapping, optional
+        The configuration, for the rules on a forcing file
+        (see :func:`_validate_single_forcing_file`).
 
     Returns
     -------
@@ -1676,7 +1739,7 @@ def validate_forcing_data(
             # Validate all files in the list
             for fpath in forcing_file_path:
                 file_errors = _validate_single_forcing_file(
-                    Path(fpath), yaml_dir, physics=physics
+                    Path(fpath), yaml_dir, physics=physics, document=document
                 )
                 forcing_errors.extend(file_errors)
 
@@ -1690,7 +1753,7 @@ def validate_forcing_data(
         forcing_file_paths = forcing_file_path
         yaml_dir = Path(user_yaml_file).parent
         file_errors = _validate_single_forcing_file(
-            Path(forcing_file_path), yaml_dir, physics=physics
+            Path(forcing_file_path), yaml_dir, physics=physics, document=document
         )
         forcing_errors.extend(file_errors)
 

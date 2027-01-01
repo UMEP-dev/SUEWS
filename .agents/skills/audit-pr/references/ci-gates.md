@@ -293,8 +293,8 @@ workflow's `on:` / `paths:` rather than assuming.
     fails if stored reference outputs (`test/fixtures/data_test/sample_output_2012-*.csv`,
     `provenance.json`, `stebbs_test/sample_output_stebbs.csv`, `w16_most.csv`) change
     without **exactly one** of `0-physics:change` or `0-numerics:change`, fails if a PR
-    carries both labels simultaneously or if a labelled ready PR / `merge_group` run did not
-    execute `test_tier=physics-full` (and `PR build validation` requires `build_wheels == success`
+    carries both labels simultaneously or if a labelled PR (draft or ready) / `merge_group`
+    run did not execute `test_tier=physics-full` (and `PR build validation` requires `build_wheels == success`
     whenever either label is present), and warns on unlabelled `suews_phys_*.f9*` edits.
   - Maintainer-gated + author-fixable (no bypass label): for formulation, build-environment,
     or above-threshold changes, add `## Scientific evidence` to the PR body and have a

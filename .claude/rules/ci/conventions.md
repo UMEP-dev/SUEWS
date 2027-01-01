@@ -300,6 +300,11 @@ Mitigate by:
 - Squashing commits before pushing
 - Using `git push --force-with-lease` once rather than multiple pushes
 
+A cancelled run lets every job go on whose `if:` is still true, and the new run waits until the old one has ended. So a job that plans, builds, tests or checks never says `always()`; where it must start after a failed or skipped job, it says `!cancelled()`. `always()` is for the label check, the gate, its reports and publishing. [decision: software maintainer, 2027-01-01] [fact: git grep -n "def test_only_the_gate_its_reports_and_publishing_outlive_a_cancelled_run" test/tooling/test_ci_classifiers_and_gates.py]
+(origin: `#3615`, where 71 of 218 pull-request runs were replaced and the new run waited up to 29 minutes; recognised from the `if:` of a job, not of a step, in a diff of the workflow or one it calls.)
+
+The nightly and every manual run on `master` share one concurrency group, so a manual run started on `master` while the nightly still tests ends the nightly, which then uploads nothing to TestPyPI. [fact: git grep -n "github.event.pull_request.number || github.ref" .github/workflows/build-publish_to_pypi.yml]
+
 ---
 
 ## Multi-Axis CI Topology
@@ -330,15 +335,17 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n '^AXES = ("tooling", "u
   minutes after the run's first job starts. [decision: software maintainer, 2026-11-26; amended 2026-12-14, 2026-12-15] [fact: git grep -n "shard_count: 4$" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n "timeout-minutes: 45" .github/workflows/test-source-lane-reusable.yml] [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh] [fact: git grep -n 'UNSHARDED_TIERS = ("smoke", "core", "cfg")' scripts/suews/ci_test_layout.py] [fact: git grep -n "uses: \$/.github/workflows/test-source-lane-reusable.yml" .github/workflows/build-publish_to_pypi.yml && git grep -n "SUEWS_SOURCE_LANE_ONLY" .github/workflows/test-source-lane-reusable.yml]
 - **`native` on one Python per OS.** Chained behind each platform's wheel build
   in `build-wheels-reusable.yml` (via `test-wheel-lane-reusable.yml`), `native`
-  runs once per built OS on the abi3 build floor (`cp312`; 2 shards on Linux
-  for pull requests and the merge queue), not across Python versions, because
-  the same abi3 binary is under test. [decision: software maintainer, 2026-11-26] [fact: git grep -n "uses: \$/.github/workflows/test-wheel-lane-reusable.yml" .github/workflows/build-wheels-reusable.yml]
+  runs once per built OS on the abi3 build floor (`cp312`), not across Python
+  versions, because the same abi3 binary is under test. For pull requests and
+  the merge queue it runs in 2 shards on Linux and 3 on Windows, where the
+  unsharded job ended last in 54 of 57 merge-queue runs and a fourth shard
+  gains almost nothing (replay in gh#3610). [decision: software maintainer, 2026-11-26; amended 2027-01-01] [fact: git grep -n "native_shards: .*'win' && 3 || .*'manylinux' && 2" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n "uses: \$/.github/workflows/test-wheel-lane-reusable.yml" .github/workflows/build-wheels-reusable.yml]
 - **`abi3_smoke` across non-floor CPythons.** An installed-wheel `abi3_smoke`
   lane (`-m "smoke_bridge and not (medium or slow) and not qgis"`) covers the
   other interpreters: `cp315` on pull requests, `cp313` to `cp315` on the
   nightly, full manual dispatch, and tag releases, and skipped on the merge queue
-  (`abi3_smoke_buildplat=[]`, since ready-PR CI already exercises the newest
-  bookend). [decision: software maintainer, 2026-11-26] [fact: git grep -n "ABI3_SMOKE_EXPRESSION" scripts/suews/ci_tiers.py && git grep -n "abi3_smoke_python=" .github/scripts/determine-matrix.sh]
+  (`abi3_smoke_buildplat=[]`, since the pull request's own run already
+  exercises the newest bookend). [decision: software maintainer, 2026-11-26] [fact: git grep -n "ABI3_SMOKE_EXPRESSION" scripts/suews/ci_tiers.py && git grep -n "abi3_smoke_python=" .github/scripts/determine-matrix.sh]
 - **`os_compat` on built non-Linux OSes.** The `os_compat` slice runs in a
   dedicated cell on `cp312` on every built Windows and macOS platform; the rest
   of `tooling` and `unit` runs on Linux only. Linux has no `os_compat` cell, so
@@ -421,7 +428,14 @@ categories:
 ### Pull requests (draft and ready)
 
 Pull requests (both draft and ready) follow the
-same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
+same automatic trigger rules, with no draft exemption. [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
+So leaving draft starts no build run: a pull request that is green as a draft
+enters the merge queue on that result. [decision: software maintainer, 2027-01-01] [fact: git grep -n "def test_leaving_draft_does_not_repeat_the_tests_of_a_pull_request" test/tooling/test_ci_classifiers_and_gates.py]
+A `0-ci:full-matrix` label added later takes effect with "Re-run all jobs" or a
+push. After changing the base branch, push or reopen the pull request, because a
+re-run tests the old merge commit. No check reports that either was missed. [procedure: Principle 1] [fact: git grep -n "types: .opened, synchronize, reopened.$" .github/workflows/build-publish_to_pypi.yml]
+
+What a run of a pull request builds and tests:
 
 - **Platform matrix:** `MINIMAL_PLATFORMS` (1: Linux x86_64) by default; adding
   the `0-ci:full-matrix` label opts the PR into `FULL_PLATFORMS` (3: Linux
@@ -429,7 +443,7 @@ same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KI
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
   (`physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
-  (`tooling`, `unit`, and `native` run their full ready suites, and so does
+  (`tooling`, `unit`, and `native` run their full pull-request suites, and so does
   `os_compat` where the matrix has a non-Linux platform;
   `physics` runs smoke + exact sample-output check). [fact: git grep -n "TIER=physics-core" .github/scripts/determine-matrix.sh]
 - **`0-physics:change` / `0-numerics:change` label override (gh#1576):** forces
@@ -457,8 +471,8 @@ same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KI
   while the nightly still covers every platform. [fact: git grep -n 'MERGE_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 - The merge queue is one of the four automatic
   full-physics coverage triggers (`MERGE_TIER=physics-full`); `abi3_smoke` is
-  skipped (`abi3_smoke_buildplat=[]`) because ready-PR CI already exercises the
-  newest Python bookend, while `tooling`, `unit`, `native`, `os_compat` (on
+  skipped (`abi3_smoke_buildplat=[]`) because the pull request's own run
+  already exercises the newest Python bookend, while `tooling`, `unit`, `native`, `os_compat` (on
   Windows), and `physics` run on the abi3 build floor (`cp312`). [fact: git grep -n "MERGE_TIER=physics-full" .github/scripts/determine-matrix.sh && git grep -n 'ABI3_SMOKE_BUILDPLAT=' .github/scripts/determine-matrix.sh]
 - **Classification-label attribution (gh#1576):** when the queued PR carries
   `0-physics:change` or `0-numerics:change`, `build_wheels` is forced on
@@ -528,7 +542,7 @@ The merge queue deliberately uses a reduced platform/Python matrix rather than t
 - Non-core `slow` tests on non-physics axes (`tooling`, `unit`, `native`, `os_compat`), `qgis` tests, and full physics on Windows (see "Merge queue (`merge_group`)" and "Nightly schedule / tag push" above for the tier expressions and Windows `smoke` split) [fact: git grep -n '"physics-full": f"{axis} and (core or not slow) and not qgis"' scripts/suews/ci_tiers.py && git grep -n "event_name == 'merge_group'.*'smoke'" .github/workflows/build-publish_to_pypi.yml]
 
 **Rationale:** Running every platform and CPython version in the merge queue
-duplicates coverage already performed on ready PRs or the nightly while
+duplicates coverage already performed on pull requests or the nightly while
 lengthening queue latency. The queue keeps Linux and Windows wheel builds plus
 full Linux physics on the combined tree; nightly and release CI retain full
 three-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for the four axes, 2026-11-26]
@@ -636,9 +650,9 @@ deliberately not wired in yet.
 
 ## Conditional Job Execution
 
-**Dependent Jobs That Should Always Run:**
+**Dependent Jobs That Should Run After a Skipped Job:**
 
-Use this pattern for jobs that should run even if a dependency was skipped:
+Use this pattern for jobs that should run even if a dependency was skipped (`always()` instead would keep a replaced run alive; see "Concurrency and cancel-in-progress"):
 
 ```yaml
 jobs:
@@ -648,7 +662,7 @@ jobs:
 
   deploy:
     needs: [build]
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     # ...
 ```
 

@@ -79,7 +79,9 @@ def fact_names() -> frozenset[str]:
     )
 
 
-def forcing_facts(df_forcing: pd.DataFrame, path: Path, called: str) -> dict[str, Any]:
+def forcing_facts(
+    df_forcing: pd.DataFrame, table: pd.DataFrame, path: Path, called: str
+) -> dict[str, Any]:
     """Return the facts about one forcing file by their names.
 
     Parameters
@@ -87,9 +89,11 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path, called: str) -> dict[str
     df_forcing : pd.DataFrame
         The rows as loading gives them, before they are brought to the time step of the
         model. It is not changed.
+    table : pandas.DataFrame
+        The same rows as they stand in the file. They tell which columns it has: loading
+        adds the others.
     path : Path
-        The file that the rows come from. It is read once more, for its header and its
-        lines: loading adds the columns that a file does not have.
+        The file that the rows come from. It is opened only to count lines.
     called : str
         The file as the configuration names it. Two files can have the same last part.
 
@@ -99,9 +103,6 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path, called: str) -> dict[str
         Numbers, texts and times. A fact that there is not, such as the smallest value
         of a column without values, is left out.
     """
-    from ..._load import _read_forcing_table  # ruff: ignore[import-outside-top-level]
-
-    table = _read_forcing_table(path)
     header = _names(table)
     index = df_forcing.index
     parts = {

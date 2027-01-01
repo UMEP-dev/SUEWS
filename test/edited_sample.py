@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from supy._load import (  # ruff: ignore[import-private-name]
+    _read_forcing_table,
     load_SUEWS_Forcing_met_df_yaml,
 )
 from supy.data_model.validation.forcing_facts import (
@@ -35,7 +36,10 @@ def _sample() -> dict[str, Any]:
 def sample_facts() -> dict[str, Any]:
     """Return the facts about the forcing file of the sample. Do not change them."""
     path = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
-    return forcing_facts(load_SUEWS_Forcing_met_df_yaml(str(path)), path, path.name)
+    table = _read_forcing_table(path)
+    return forcing_facts(
+        load_SUEWS_Forcing_met_df_yaml(str(path)), table, path, path.name
+    )
 
 
 def facts_for(example: dict[str, Any]) -> dict[str, Any]:

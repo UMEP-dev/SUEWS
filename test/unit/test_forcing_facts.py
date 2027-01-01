@@ -13,7 +13,7 @@ import yaml
 
 from supy._check import check_forcing  # ruff: ignore[import-private-name]
 import supy._load as loading  # ruff: ignore[import-private-name]
-from supy.data_model.core.rule import Rule
+from supy.data_model.core.rule import Rule, RuleError
 from supy.data_model.core.rule_file import read_rules
 from supy.data_model.forcing import FORCING_REGISTRY
 from supy.data_model.validation import engine
@@ -29,6 +29,7 @@ from supy.data_model.validation.forcing_facts import (
     fact_names,
     forcing_facts,
 )
+import supy.data_model.validation.pipeline.structure_checks as phase_a
 from supy.data_model.validation.rule_binding import bind_rules, compile_rules
 from supy.data_model.validation.rule_check import check_config
 
@@ -103,7 +104,7 @@ def _set(column: str, value: float, row: int = ROW) -> Change:
 
 
 def _facts(df: pd.DataFrame, path: Path) -> dict[str, Any]:
-    return forcing_facts(df, path, path.name)
+    return forcing_facts(df, loading._read_forcing_table(path), path, path.name)
 
 
 def _read(path: Path) -> pd.DataFrame:
@@ -299,7 +300,7 @@ def test_a_value_beyond_a_limit_is_told_as_before(full, column, value, count):
     assert (len(said), len(found)) == (count, count), (said, found)
     for message in found:
         assert NAME in message
-        assert f"column {column} has values outside" in message
+        assert f"column {column} has values that are infinite or outside" in message
         assert f"Rows: 1, first line: {LINE}." in message
 
 
@@ -403,6 +404,12 @@ def test_a_rule_that_names_a_fact_is_judged_with_the_file(
     assert not [f for f in without.findings if f.rule] + list(without.judged)
 
 
+def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
+    """What a rule finds in a file stops the run, so a doubt would do so too."""
+    with pytest.raises(RuleError, match="can only give 'cannot run'"):
+        bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
+
+
 def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):
     """What a method needs of the forcing is for the function to say."""
     df = _set("Tair", 99.0)(january)
@@ -423,8 +430,9 @@ def test_the_texts_stay_where_no_rule_could_be_judged(january, file):
 def test_no_rule_on_a_file_is_judged_without_facts(document):
     """Nor is one counted among those that could not be judged."""
     names = {bound.rule.name for bound in _on_a_file()}
-    report = check_config(document)
-    assert not names & {one.rule for one in (*report.judged, *report.not_checked)}
+    for each in (document, {"sites": []}):
+        report = check_config(each)
+        assert not names & {one.rule for one in (*report.judged, *report.not_checked)}
     with_facts = check_config(document, files={"forcing.Tair.rows_outside": 1})
     found = [f for f in with_facts.findings if f.rule in names]
     assert [(f.rule, f.paths) for f in found] == [
@@ -451,8 +459,31 @@ def _in_both(path: Path, monkeypatch, **options: Any) -> list[list[str]]:
 def test_the_rules_decide_on_the_file_with_the_setting(written, monkeypatch):
     (old,), (new,) = _in_both(written("Tair", "99"), monkeypatch)
     assert old.startswith(f"In '{NAME}': `tair` should be between")
-    assert new.startswith(f"In {NAME}, column Tair has values outside its limits")
+    assert new.startswith(
+        f"In {NAME}, column Tair has values that are infinite or outside"
+    )
     assert f"first line: {LINE}." in new
+
+
+def test_the_rows_and_the_header_are_of_one_reading(written, tmp_path, monkeypatch):
+    """A file that is replaced meanwhile does not take a fault away."""
+    path = written("qn", "1400")
+    monkeypatch.setenv(SETTING, "graph")
+    read = loading._read_forcing_table
+    seen = []
+
+    def _read_then_replace(file: Path, *args: Any) -> pd.DataFrame:
+        table = read(file, *args)
+        seen.append(table)
+        table.drop(columns="qn").to_csv(tmp_path / NAME, sep=" ", index=False)
+        return table
+
+    monkeypatch.setattr(loading, "_read_forcing_table", _read_then_replace)
+    found = phase_a._validate_single_forcing_file(
+        tmp_path / NAME, tmp_path, document=yaml.safe_load(path.read_text("utf-8"))
+    )
+    assert len(seen) == 1
+    assert ["column qn" in text for text in found] == [True]
 
 
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):

@@ -1294,17 +1294,21 @@ def load_SUEWS_Forcing_met_df_yaml(
             f"path_forcing must be a str, Path, or list — got {type(path_forcing).__name__}"
         )
 
+    tables = [_read_forcing_table(fn, source_contract) for fn in file_list]
+    return _join_forcing_tables(tables, file_list, on_conflict, units=units)
+
+
+def _join_forcing_tables(tables, files, on_conflict="error", *, units=None):
+    """Return the forcing rows of *tables*, each as read from its file of *files*."""
     # gh#1372 fix: canonicalise per file before concat (see
     # load_SUEWS_Forcing_met_df_pattern for the full rationale).
     canonical_per_file = [
-        _apply_named_column_matching(
-            _read_forcing_table(fn, source_contract).drop_duplicates(), units=units
-        )
-        for fn in file_list
+        _apply_named_column_matching(table.drop_duplicates(), units=units)
+        for table in tables
     ]
     return merge_forcing_frames(
         canonical_per_file,
-        [str(fn) for fn in file_list],
+        [str(fn) for fn in files],
         on_conflict=on_conflict,
     )
 

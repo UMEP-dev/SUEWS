@@ -388,6 +388,8 @@ def _bound_once(rule: Rule) -> BoundRule:
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):
         raise RuleError("it speaks of all sites together and of one site")
+    if bound.is_on_a_file and rule.gives != "cannot run":
+        raise RuleError("a rule on a file can only give 'cannot run' so far")
     return bound
 
 

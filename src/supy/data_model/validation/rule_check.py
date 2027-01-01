@@ -505,7 +505,11 @@ def check_config(
     ]
     if not sites:
         faults["sites"] = Finding("cannot run", ("sites",), "There is no site.")
-        results = [NotChecked(bound.rule.name, ("sites",)) for bound in rules]
+        results = [
+            NotChecked(bound.rule.name, ("sites",))
+            for bound in rules
+            if files or not bound.is_on_a_file
+        ]
     failed = [result for result in results if isinstance(result, Finding)]
     # A rule on ``each of`` several values can say the same more than once.
     held_back = dict.fromkeys(r for r in results if isinstance(r, NotChecked))

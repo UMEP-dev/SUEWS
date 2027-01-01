@@ -4,11 +4,11 @@
 - name: forcing_value_within_limits
   condition: forcing.column.rows_outside <= 0
   message: >-
-    In {forcing.file.name}, column {forcing.column.name} has values outside its limits
-    ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, first line:
+    In {forcing.file.name}, column {forcing.column.name} has values that are infinite or
+    outside its limits ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, first line:
     {forcing.column.line_outside}. The values of the column go from
-    {forcing.column.smallest} to {forcing.column.largest}. Correct them, and check that
-    the column has this unit.
+    {forcing.column.smallest} to {forcing.column.largest}. Correct them, or the unit of
+    the column.
   gives: cannot run
   source: >-
     No paper. The limits are those of supy/data_model/forcing/variables.py. Without wind

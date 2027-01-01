@@ -35,7 +35,10 @@ on:
       - '[0-9]*'
 
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # ready_for_review is left out: a draft runs the same tests as a ready pull
+    # request, so leaving draft would repeat them on the same commit, and the
+    # merge queue tests the result again anyway.
+    types: [opened, synchronize, reopened]
     # No path filters -- branch protection requires this job; detect-changes handles filtering
 
   merge_group:
@@ -970,8 +973,8 @@ jobs:
   # whose run moves a stored value, so the only way to land such a change is to
   # refresh the reference in the same PR; this job then requires exactly one of
   # 0-physics:change or 0-numerics:change on that refresh, rejects both together,
-  # and verifies that determine_matrix selected test_tier=physics-full on ready
-  # PRs and merge_group runs.
+  # and verifies that determine_matrix selected test_tier=physics-full on the run.
+  # A draft is held to the same: leaving draft starts no run of its own.
   #
   # Both determine_matrix and this job read live PR labels from the API (on
   # merge_group, pr-<n>-<sha> identifies a single-PR diff only when <sha> equals
@@ -990,7 +993,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          IS_DRAFT: ${{ github.event.pull_request.draft }}
           DETERMINE_MATRIX_RESULT: ${{ needs.determine_matrix.result }}
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           MERGE_HEAD_REF: ${{ github.event.merge_group.head_ref }}
@@ -1058,11 +1060,9 @@ jobs:
           fi
 
           if [[ "$has_label" == "true" ]]; then
-            if [[ "$EVENT_NAME" == "merge_group" || "${IS_DRAFT:-false}" != "true" ]]; then
-              if [[ "${TEST_TIER:-}" != "physics-full" ]]; then
-                echo "::error::Classification label present (#${pr_num}: ${matched}), which requires test_tier=physics-full, but this workflow run used test_tier=${TEST_TIER:-unset} because the label was added after determine_matrix ran. Re-run all jobs in this workflow (not just this job), or push/reopen, so determine_matrix and build_wheels run physics-full."
-                status=1
-              fi
+            if [[ "${TEST_TIER:-}" != "physics-full" ]]; then
+              echo "::error::Classification label present (#${pr_num}: ${matched}), which requires test_tier=physics-full, but this workflow run used test_tier=${TEST_TIER:-unset} because the label was added after determine_matrix ran. Re-run all jobs in this workflow (not just this job), or push/reopen, so determine_matrix and build_wheels run physics-full."
+              status=1
             fi
           fi
 

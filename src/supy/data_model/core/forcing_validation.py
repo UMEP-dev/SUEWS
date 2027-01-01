@@ -13,7 +13,9 @@ from enum import Enum
 from typing import Any
 
 from ..forcing import FORCING_REGISTRY
-from .physics_written import model_physics_setting
+from .field_names import bridge_columns
+from .physics_families import read_physics_key
+from .physics_written import model_physics_setting, option_code
 
 _PHYSICS_REQUIRED_FORCING = FORCING_REGISTRY.current_requirements
 
@@ -81,6 +83,47 @@ def matching_requirement_conditions(
         if all(row[name] in allowed for name, allowed in conditions.items()):
             return row
     return None
+
+
+def chosen_codes(
+    physics: Any,
+) -> tuple[dict[str, tuple[int | None, ...]], dict[str, str]]:
+    """Return the number of each option that asks for observations.
+
+    Parameters
+    ----------
+    physics : ModelPhysics or mapping
+        Each option under any name that ``read_physics_key`` takes, in any form that
+        is read. A list holds one value for each grid.
+
+    Returns
+    -------
+    dict
+        The numbers by the field of today. An option that is not there is left out.
+    dict
+        The old column name of each option that was read under it.
+    """
+    if hasattr(physics, "model_dump"):
+        physics = physics.model_dump(mode="python")
+    columns = bridge_columns("ModelPhysics")
+    codes, old_names = {}, {}
+    for field in {
+        name for rule in FORCING_REGISTRY.requirement_rules for name in rule.conditions
+    }:
+        try:
+            chosen = read_physics_key(physics, field)
+        except ValueError:  # It names no method, which loading refuses.
+            continue
+        if chosen is None:
+            continue
+        codes[field] = tuple(
+            option_code(field, value) for value in _option_values(chosen)
+        )
+        # The reader takes the old column name before any other, save that of the field.
+        old = columns.get(field)
+        if old in physics and field not in physics:
+            old_names[field] = old
+    return codes, old_names
 
 
 def _forcing_columns(forcing: Any) -> set[str]:

@@ -1024,20 +1024,23 @@ def decide_on_file(
     """Return what the rules find in one forcing file, and what of *said* still counts.
 
     *said* are the texts of a function about the file. The rules on a file are judged on
-    its *facts*, with the *document* beside them. A text stays unless a rule with its
-    words was judged for its column, so that a rule on one subject or column leaves what
-    is said of all others.
+    its *facts*, with the *document* beside them. A text stays unless all rules with
+    its words were judged for its column, so that a rule on one subject or column leaves
+    what is said of all others.
     """
     from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
     from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
     rules = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
     report = check_config(document, rules=rules, files=facts)
-    settled = {
-        (STANDS_BESIDE[done.rule].words, done.column)
-        for done in report.judged
-        if done.rule in STANDS_BESIDE
-    }
+    judged = {(done.rule, done.column) for done in report.judged}
+    beside: dict[tuple[str, str | None], list[bool]] = {}
+    for bound in rules:
+        name, column = bound.rule.name, bound.column
+        if name in STANDS_BESIDE:
+            about = STANDS_BESIDE[name].words, column
+            beside.setdefault(about, []).append((name, column) in judged)
+    settled = [about for about, were_judged in beside.items() if all(were_judged)]
 
     def is_settled(text: str) -> bool:
         return any(

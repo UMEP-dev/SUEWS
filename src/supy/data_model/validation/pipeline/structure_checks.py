@@ -1308,9 +1308,10 @@ def _validate_single_forcing_file(
     try:
         from supy._check import check_forcing
         from supy._load import (
-            _join_forcing_tables,
+            _apply_named_column_matching,
             _read_forcing_table,
             load_SUEWS_Forcing_met_df_yaml,
+            merge_forcing_frames,
         )
     except ImportError as e:
         forcing_errors.append(f"Cannot import required functions from supy: {str(e)}")
@@ -1322,7 +1323,9 @@ def _validate_single_forcing_file(
         # The rows of a directory come from several files and have no facts.
         if document is not None and rules_decide() and forcing_path.is_file():
             table = _read_forcing_table(forcing_path)
-            df_forcing = _join_forcing_tables([table], [forcing_path.resolve()])
+            # As the loader does below, which does not hand over the table.
+            rows = _apply_named_column_matching(table.drop_duplicates())
+            df_forcing = merge_forcing_frames([rows], [str(forcing_path.resolve())])
         else:
             df_forcing = load_SUEWS_Forcing_met_df_yaml(str(forcing_path))
     except Exception as e:

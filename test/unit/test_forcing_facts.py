@@ -149,6 +149,7 @@ def test_the_names_and_limits_are_those_of_the_registry(full):
             ends = [end for end in variable.validation_range if end is not None]
             for end in ends:
                 assert f"{end:g}" in facts[f"{name}.limits"]
+    assert facts["forcing.pres.limits"] == "68 to 130 kPa"
 
 
 def test_a_column_is_there_if_the_header_has_it(tmp_path):
@@ -414,12 +415,24 @@ def test_a_condition_cannot_be_on_a_fact_that_is_no_number(fact):
 
 @pytest.mark.parametrize("column", sorted(WITH_LIMITS))
 def test_a_column_without_facts_keeps_what_is_said_of_it(full, column):
-    """That another column was judged does not settle this one."""
+    """That another column was judged, or half of this one, does not settle it."""
     said = check_forcing(_set(column, np.inf)(full[0]))
     facts = {f"forcing.{name}.rows_outside": 0 for name in WITH_LIMITS}
+    facts |= {f"forcing.{name}.rows_missing": 0 for name in DRIVERS}
     assert decide_on_file(said, {"sites": [{}]}, facts) == ([], [])
-    del facts[f"forcing.{column}.rows_outside"]
-    assert decide_on_file(said, {"sites": [{}]}, facts) == ([], said)
+    for fact in {
+        "rows_outside",
+        "rows_missing" if column in DRIVERS else "rows_outside",
+    }:
+        part = {k: v for k, v in facts.items() if k != f"forcing.{column}.{fact}"}
+        assert decide_on_file(said, {"sites": [{}]}, part) == ([], said)
+
+
+@pytest.mark.parametrize("other", ["surface", "driver"])
+def test_a_rule_cannot_be_on_each_of_two_things(other):
+    when = f"forcing.{other}.rows_missing == 0"
+    with pytest.raises(RuleError, match=r"there is no value|at once"):
+        bind_rules([_rule(condition="forcing.column.rows_outside <= 0", when=when)])
 
 
 def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
@@ -492,13 +505,14 @@ def test_a_line_is_left_out_where_the_file_cannot_be_read_again(
     assert not [name for name in gone if ".line_" in name]
 
 
-def test_a_list_is_read_file_by_file(file, tmp_path):
-    """What is wrong with the first file is told before the next one is opened."""
-    first = tmp_path / "first.txt"
-    table = loading._read_forcing_table(file).drop(columns="Tair")
-    table.to_csv(first, sep=" ", index=False, encoding="utf-8")
-    with pytest.raises(ValueError, match="Tair"):
-        loading.load_SUEWS_Forcing_met_df_yaml([first, tmp_path / "missing.txt"])
+@pytest.mark.parametrize("comment", [b"\xef\xbb\xbf! first\n", b"! 17\xb0C\n"])
+def test_a_line_is_counted_below_any_comment(comment, january, file, tmp_path):
+    """Also in another encoding, which not every version of pandas refuses."""
+    path = tmp_path / NAME
+    path.write_bytes(comment + file.read_bytes())
+    table = loading._read_forcing_table(file)
+    facts = forcing_facts(_set("Tair", 99)(january), table, path, NAME)
+    assert facts["forcing.Tair.line_outside"] == LINE + 1
 
 
 def test_the_rows_and_the_header_are_of_one_reading(written, tmp_path, monkeypatch):

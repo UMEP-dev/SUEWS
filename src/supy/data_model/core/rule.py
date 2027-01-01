@@ -68,7 +68,8 @@ _AND = re.compile(rf"\s+and\s+(?!{_NUMBER}(?:\s|$))")
 #: of the forcing file, as in ``forcing.column.rows_outside``. A driver is a column that
 #: every run needs.
 _IN_TURN = re.compile(
-    r"(?<=\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)", re.ASCII
+    r"(?<=\.)(?<!\bforcing\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)",
+    re.ASCII,
 )
 #: What stands in front of a fact about a file that the configuration names.
 _OF_A_FILE = "forcing."
@@ -547,8 +548,11 @@ class Rule:
     @property
     def in_turn(self) -> str | None:
         """What the rule is on each of: ``surface``, ``column``, ``driver`` or None."""
-        found = _IN_TURN.search(f"{self.condition} {self.when or ''}")
-        return found and found[0]
+        text = f"{self.condition} {self.when or ''} {self.message}"
+        found = dict.fromkeys(_IN_TURN.findall(text))
+        if len(found) > 1:
+            raise RuleError(f"it is on each {' and each '.join(found)} at once")
+        return next(iter(found), None)
 
     def on(self, one: str) -> Rule:
         """Return the rule for one surface or column, named in place of all."""

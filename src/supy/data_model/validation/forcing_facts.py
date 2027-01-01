@@ -15,6 +15,7 @@ counted.
 
 from __future__ import annotations
 
+import codecs
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -156,10 +157,11 @@ def _lines_of_rows(path: Path, table: pd.DataFrame, kept: int) -> np.ndarray | N
     is_time = [name in times for name in _names(table)]
     rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
     try:
-        with path.open(encoding="utf-8") as file:
-            held = [n for n, t in enumerate(file, 1) if t.partition("!")[0].strip()]
+        # Not as text: a comment can be in another encoding than that of the numbers.
+        lines = path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()
     except OSError:
         return None
+    held = [n for n, line in enumerate(lines, 1) if line.partition(b"!")[0].strip()]
     # The first is the header.
     if len(held) != len(table) + 1 or len(rows) != kept:
         return None

@@ -8,6 +8,7 @@ a value that no rule can read. The commands report this as a fault of the file.
 from datetime import UTC, date, datetime
 from importlib import resources
 from importlib.util import find_spec, module_from_spec
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -167,6 +168,7 @@ def test_a_text_is_read_as_pyyaml_reads_it():
     text = sample.read_text(encoding="utf-8")
     assert repr(load_user_yaml(text)) == repr(yaml.safe_load(text))
     assert load_user_yaml("a: !\n") == {"a": None}
+    assert load_user_yaml(BytesIO(b"a: 1")) == {"a": 1}
     for text in ONLY_LIBYAML_READS:
         with pytest.raises(yaml.YAMLError) as expected:
             yaml.safe_load(text)
@@ -214,6 +216,8 @@ def test_a_program_may_have_put_the_loader_of_libyaml_in_its_place(monkeypatch):
     assert module.load_user_yaml("a: &b [1]\nc: *b") == {"a": [1], "c": [1]}
     with pytest.raises(module.DuplicateKeyError):
         module.load_user_yaml("a: 1\na: 2")
+    with pytest.raises(yaml.YAMLError, match="cannot start any token"):
+        module.load_user_yaml("a:\tb")
 
 
 @pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")
@@ -226,6 +230,8 @@ def test_a_configuration_without_a_fault_is_read_by_libyaml(monkeypatch):
     monkeypatch.setattr(yaml.SafeLoader, "get_single_node", slow)
     sample = resources.files("supy.sample_data") / "sample_config.yml"
     assert load_user_yaml(sample.read_text(encoding="utf-8"))["sites"]
+    with sample.open(encoding="utf-8") as file:
+        assert load_user_yaml(file)["sites"]
 
 
 def test_a_number_that_is_too_long_to_write_is_refused():

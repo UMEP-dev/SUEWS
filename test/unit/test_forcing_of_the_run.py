@@ -234,7 +234,7 @@ ENDS = (None, "2012-01-01", "2012-01-02", "2012-01-02 00:04", "2012-01-02 00:05"
 
 
 @pytest.mark.parametrize("step", ["5min", "h"])
-@pytest.mark.parametrize(("start", "end"), product(STARTS, ENDS))
+@pytest.mark.parametrize(("start", "end"), list(product(STARTS, ENDS)))
 def test_the_run_is_covered_as_the_function_says(start, end, step):
     """Each end is told by itself, for a day and for a clock time."""
     index = pd.date_range("2012-01-01", "2012-01-02", freq=step)[1:]

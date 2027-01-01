@@ -109,10 +109,13 @@ def test_a_limit_counts_in_the_precision_of_the_column(
         frame.loc[HOUR, column] = limit
         before = frame[column].copy()
         assert check_forcing(frame) is None
-        pd.testing.assert_series_equal(check_forcing(frame, fix=True)[column], before)
+        fixed = check_forcing(frame, fix=True)
+        pd.testing.assert_series_equal(fixed[column], before, check_exact=True)
         frame.loc[HOUR, column] = np.nextafter(np.float32(limit), np.float32(beyond))
         assert "[14]" in check_forcing(frame)[0]
-        pd.testing.assert_series_equal(check_forcing(frame, fix=True)[column], before)
+        fixed = check_forcing(frame, fix=True)
+        pd.testing.assert_series_equal(fixed[column], before, check_exact=True)
+        assert check_forcing(fixed) is None
 
 
 @pytest.mark.parametrize("name", ["Wuh", "wuh_grass"])
@@ -157,6 +160,39 @@ def test_too_much_wind_is_not_called_too_little(
     """Only too little wind makes the model divide by zero."""
     (said,) = check_forcing(year.iloc[:3].assign(U=values))
     assert said.startswith(start)
+
+
+@pytest.mark.parametrize(
+    ("values", "counts"),
+    [
+        ([0.0, 0.0, 1.0], "2 values below 0.01 m/s found at:"),
+        ([np.nan, 0.0, 1.0], "1 values below 0.01 m/s and 1 row(s) without a value"),
+        ([np.nan, -950.0, 1.0], "calculations. 2 row(s) without a value found at:"),
+    ],
+)
+def test_a_missing_wind_speed_is_not_called_too_low(
+    year: pd.DataFrame, values: list[float], counts: str
+) -> None:
+    """A row without a value is counted as such."""
+    (said,) = check_forcing(year.iloc[:3].assign(U=values))
+    assert counts in said
+    assert said.endswith("[0, 1]")
+
+
+def test_a_row_of_leaf_area_counts_under_one_heading(year: pd.DataFrame) -> None:
+    """Minus infinity is below the limit of a mark too, and is told as infinite."""
+    frame = year.iloc[:5].assign(lai=[-np.inf, np.nan, -999.0, -1.0, 2.0])
+    (said,) = [
+        text
+        for text in check_forcing(frame, physics={"laimethod": 0})
+        if "Physics option" in text
+    ]
+    assert (
+        "Found 4 invalid row(s): 1 row(s) with missing/NaN values; "
+        "1 row(s) with infinite values; "
+        "1 row(s) with a missing sentinel (at or below -900); "
+        "1 row(s) with negative values in (-900, 0). "
+    ) in said
 
 
 def test_the_text_on_leaf_area_names_the_limit_of_a_mark(year: pd.DataFrame) -> None:
@@ -260,6 +296,7 @@ def test_the_repair_leaves_a_missing_row_missing(
         ("rain", "int64", [-1, 2, 3], [0, 2, 3], "int64"),
         ("rain", "Int64", [-1, pd.NA, 3], [0, pd.NA, 3], "Int64"),
         ("rain", "Int8", [-1, pd.NA, 3], [0, pd.NA, 3], "Int8"),
+        ("pres", "Int8", [pd.NA, 100, 100], [pd.NA, 680, 680], "Float64"),
         ("U", "int64", [0, 2, -999], [0.01, 2, -999], "float64"),
         ("U", "Int64", [0, pd.NA, 3], [0.01, pd.NA, 3], "Float64"),
         ("U", "Float64", [0, pd.NA, -950], [0.01, pd.NA, -950], "Float64"),
@@ -276,18 +313,19 @@ def test_the_repair_keeps_the_type_where_it_can(
     repaired: list[Any],
     repaired_type: str,
 ) -> None:
-    """Whole numbers become floats only for a limit that is no whole number."""
+    """Whole numbers become floats only where their type cannot hold the limit."""
     frame = year.iloc[:3].copy()
     frame[column] = pd.Series(values, index=frame.index, dtype=dtype)
     expected = pd.Series(repaired, index=frame.index, dtype=repaired_type, name=column)
-    pd.testing.assert_series_equal(check_forcing(frame, fix=True)[column], expected)
+    fixed = check_forcing(frame, fix=True)[column]
+    pd.testing.assert_series_equal(fixed, expected, check_exact=True)
 
 
 def test_the_repair_always_returns_a_copy(year: pd.DataFrame) -> None:
     """To change what it returns does not change the data of the caller."""
     frame = year.iloc[:3].copy()
     fixed = check_forcing(frame, fix=True)
-    pd.testing.assert_frame_equal(fixed, frame)
+    pd.testing.assert_frame_equal(fixed, frame, check_exact=True)
     fixed["rain"] = 99.0
     assert (frame["rain"] < 99).all()
     assert fixed is not frame

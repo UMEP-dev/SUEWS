@@ -134,9 +134,13 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
         # Special message for wind speed, which speaks of low values alone
         is_low_wind = var == "u" and not (numbers > max_v).any()
         if is_low_wind:
+            n_low = (numbers < min_v).sum()
+            counts = [f"{n_low} values below {min_v} m/s"] if n_low else []
+            if n_flag > n_low:
+                counts.append(f"{n_flag - n_low} row(s) without a value")
             description = (
                 f"Wind speed (`U`) must be >= {min_v} m/s to avoid division by zero "
-                f"errors in atmospheric calculations. {n_flag} values below {min_v} m/s "
+                f"errors in atmospheric calculations. {' and '.join(counts)} "
                 f"found at:\n {ind}"
             )
             suggestion = (
@@ -287,22 +291,23 @@ def _check_observed_lai_nonneg(
         ``True`` when invalid rows were found and an issue was appended,
         ``False`` otherwise.
     """
-    from .util._missing import SUEWS_MISSING_THRESHOLD, as_floats
+    from .util._missing import SUEWS_MISSING_THRESHOLD, as_floats, without_value
 
     ser_lai = as_floats(pd.to_numeric(df_forcing[lai_col], errors="coerce"))
 
+    # Each row counts under one heading only.
     mask_missing = ser_lai.isna()
     mask_nonfinite = ~np.isfinite(ser_lai) & ~mask_missing
-    mask_negative = ser_lai < 0.0
-    mask_invalid = mask_missing | mask_nonfinite | mask_negative
+    mask_sentinel = without_value(ser_lai) & np.isfinite(ser_lai)
+    mask_negative = (ser_lai < 0.0) & np.isfinite(ser_lai) & ~mask_sentinel
+    mask_invalid = mask_missing | mask_nonfinite | mask_sentinel | mask_negative
     n_invalid = int(mask_invalid.sum())
     if n_invalid == 0:
         return False
 
-    mask_sentinel = ser_lai <= SUEWS_MISSING_THRESHOLD
     n_missing = int(mask_missing.sum())
     n_sentinel = int(mask_sentinel.sum())
-    n_physically_invalid = int((mask_negative & ~mask_sentinel).sum())
+    n_physically_invalid = int(mask_negative.sum())
 
     parts = []
     if n_missing > 0:
@@ -451,7 +456,7 @@ def check_forcing(
         Return a copy in which each value outside the limits of its column is set to
         the nearest limit. A row without a value stays as it is, and the log says
         which faults are left. A column of whole numbers becomes one of floats where
-        the limit is not a whole number.
+        its type cannot hold the limit.
     physics : dict, optional
         Physics options. The observations that they need are then checked too.
     lai_bounds : optional

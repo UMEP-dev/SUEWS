@@ -253,9 +253,9 @@ def test_ci_workflows_wire_lowest_direct_resolution_and_smoke_tests() -> None:
     guard_job = wheels_wf["jobs"]["lowest_direct_deps_guard"]
     assert guard_job["name"] == "Require lowest-direct dependency smoke tests"
     assert guard_job["needs"] == ["build", "lowest_direct_deps"]
-    assert (
-        guard_job["if"]
-        == "always() && inputs.run_lowest_direct_deps && needs.build.result == 'success'"
+    assert guard_job["if"] == (
+        "${{ !cancelled() && inputs.run_lowest_direct_deps "
+        "&& needs.build.result == 'success' }}"
     )
     assert "continue-on-error" not in guard_job
 

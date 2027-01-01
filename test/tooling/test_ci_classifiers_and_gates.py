@@ -440,10 +440,10 @@ def test_a_value_that_was_handed_on_comes_before_its_replacement() -> None:
     assert not [chain for chain in chains if "&&" in chain]
 
 
-def test_a_pull_request_that_leaves_draft_is_tested_again() -> None:
-    """It then needs more tests than as a draft; a new label alone starts no run."""
+def test_leaving_draft_does_not_repeat_the_tests_of_a_pull_request() -> None:
+    """A draft has run what a ready one runs, and a new label alone starts no run."""
     types = workflow(BUILD)["on"]["pull_request"]["types"]
-    assert set(types) == {"opened", "synchronize", "reopened", "ready_for_review"}
+    assert set(types) == {"opened", "synchronize", "reopened"}
 
 
 # ---- Checks that have a workflow of their own and that the merge queue runs too ----
@@ -847,9 +847,10 @@ FULL, CORE = "physics-full", "physics-core"
         ([PHYSICS, NUMERICS], [STORED], FULL, pull_request(), False, "carries both"),
         # The source may change without a change of results, so this only warns.
         ([], [SOURCE], CORE, pull_request(), True, "::warning::PR #42 touches physics"),
-        # The label came after the tests of this run were chosen; a draft may wait.
+        # The label came after the tests of this run were chosen. A draft cannot
+        # wait for a later run either: leaving draft starts none.
         ([PHYSICS], [OTHER], CORE, pull_request(), False, "Re-run all jobs"),
-        ([PHYSICS], [OTHER], CORE, DRAFT, True, "[OK] Classification label"),
+        ([PHYSICS], [OTHER], CORE, DRAFT, False, "Re-run all jobs"),
         # The last of several pull requests does not answer for the others.
         ([], [STORED], FULL, SEVERAL, True, "[OK] Multi-PR"),
         ([], [STORED], CORE, SEVERAL, False, "requires test_tier=physics-full"),

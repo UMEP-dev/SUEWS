@@ -279,12 +279,13 @@ def test_what_the_rules_ask():
                 "run.observation.rows_missing <= 0"
             ),
         }.items()
-    }
+    } | {"sunshine_while_the_sun_is_up": ("sunshine_at_night.hours == 0", "doubt")}
     each = [bound.rule.name for bound in _on_a_file()]
     assert each.count("forcing_value_is_finite") == len(WITH_LIMITS)
     assert each.count("forcing_value_within_limits") == len(WITH_LIMITS)
     assert each.count("forcing_driver_in_every_row") == len(DRIVERS)
-    assert all(bound.is_for_all_sites for bound in _on_a_file())
+    of_a_site = [b.rule.name for b in _on_a_file() if not b.is_for_all_sites]
+    assert of_a_site == ["sunshine_while_the_sun_is_up"]
 
 
 def _outside() -> list[Any]:

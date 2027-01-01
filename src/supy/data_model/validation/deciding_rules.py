@@ -140,6 +140,10 @@ _RUN_PERIOD = Beside(
 )
 
 STANDS_BESIDE: Mapping[str, Beside] = {
+    # No function says this. The finding goes with those on the forcing file.
+    "sunshine_while_the_sun_is_up": Beside(
+        "forcing_data", r"(?!)", "forcing.sunshine_at_night"
+    ),
     "forcing_starts_with_the_run": _RUN_PERIOD,
     "forcing_ends_with_the_run": _RUN_PERIOD,
     "observation_in_every_row_of_the_run": Beside(

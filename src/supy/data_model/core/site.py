@@ -1,6 +1,7 @@
 from .field_errors import RuleFinding, StructuredRuleError
 from .field_names import bridge_renames
 from .field_names import bridge_columns
+from .forcing_uses import sunshine_at_night
 from collections.abc import Mapping
 import math
 import numbers
@@ -5151,6 +5152,7 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:highest_usual_forcing_height",
             unit="m",
         ),
+        *sunshine_at_night(),
     )
     _json_schema_closed: ClassVar[bool] = True
 

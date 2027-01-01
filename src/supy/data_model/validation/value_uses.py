@@ -1065,7 +1065,7 @@ class RunValues:
         try:
             value = use.calculate(**arguments)
         except (ArithmeticError, ValueError):  # Such as a logarithm of zero.
-            value = float("nan")
+            return Outcome("blocked", blocked_by=(address,))
         if value is None:
             return Outcome("off")
         if use.declared.unit in {STEP, TIME}:

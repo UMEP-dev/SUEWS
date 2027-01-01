@@ -23,7 +23,7 @@ import pytest
 
 from supy.data_model.core.read_when import gt, is_in, never, read_when
 from supy.data_model.core.type import RefValue
-from supy.data_model.core.value_use import Each, ValueUse
+from supy.data_model.core.value_use import TIME, Each, ValueUse
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.read_conditions import (
     ReadConditionError,
@@ -605,6 +605,11 @@ def test_a_calculation_without_a_result_is_off_and_one_without_a_number_blocked(
     assert (found.state, found.blocked_by) == ("blocked", ("sites[0]@x",))
     # One that cannot be worked out is stopped by itself, too.
     graph = _with(ValueUse("@x", {"height": ".trees.height"}, by="made_up:logarithm"))
+    found = RunValues(_document(trees={"height": -3.0}), graph=graph)
+    assert found.outcome("sites[0]@x").blocked_by == ("sites[0]@x",)
+    # Also where the result would be no number, such as a time.
+    inputs = {"height": ".trees.height"}
+    graph = _with(ValueUse("@x", inputs, by="made_up:logarithm", unit=TIME))
     found = RunValues(_document(trees={"height": -3.0}), graph=graph)
     assert found.outcome("sites[0]@x").blocked_by == ("sites[0]@x",)
     found = _outcome(_document(trees={"area": 0.0}, grass={"area": 0.0}), "@mean")

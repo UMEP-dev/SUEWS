@@ -1375,10 +1375,11 @@ def _validate_single_forcing_file(
             by_old_name = {name: given[name] for name in old_names if name in given}
             issues = check_forcing(df_forcing, fix=False, physics=by_old_name)
             if table is not None:
-                from ..forcing_facts import forcing_facts
+                from ..forcing_facts import forcing_facts, sunshine_facts
 
                 try:
                     facts = forcing_facts(df_forcing, table, forcing_path, named)
+                    facts |= sunshine_facts(df_forcing)
                     found, issues = decide_on_forcing(
                         issues or [], document, facts, doubts_out=doubts_out
                     )

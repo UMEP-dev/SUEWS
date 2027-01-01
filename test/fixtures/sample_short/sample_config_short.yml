@@ -9,6 +9,12 @@ model:
     forcing:
       file:
         value: Kc_2012_data_60_jan.txt
+        ref:
+          desc: >-
+            25 March 2012 01:00 to 26 March 2012 23:00 is from the forcing of
+            UK-KingsCollege in the Urban-PLUMBER collection, v1 (Lipson et al., 2022,
+            CC BY 4.0): bias-corrected ERA5, hourly means of its half hours
+          DOI: 10.5281/zenodo.7104984
       timestamp_reference: local_standard_time
     output:
       format: txt

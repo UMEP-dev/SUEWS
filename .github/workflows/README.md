@@ -91,7 +91,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
     manylinux x86_64` builds the Fortran probe libraries once in parallel with
     the wheel;
   - `native | cp312 | manylinux x86_64 shard K-of-2` runs Linux native tests in
-    two shards.
+    two shards. Where Windows is built too, its native tests run in three
+    (`native | cp312 | win AMD64 shard K-of-3`).
 
   `test layout` (`scripts/suews/ci_test_layout.py`) turns the call's
   inputs into those jobs; small tiers (`smoke`, `core`, `cfg`) and

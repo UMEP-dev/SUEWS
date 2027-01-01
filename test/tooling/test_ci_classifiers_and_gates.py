@@ -925,6 +925,36 @@ def test_a_wheel_lane_runs_on_the_platforms_that_were_chosen_for_it(lane: str) -
     )
 
 
+@pytest.mark.parametrize(
+    ("event", "pr_api_lane", "shards"),
+    [
+        ("pull_request", "", {"manylinux": 2, "win": 3, "macosx": 1}),
+        ("merge_group", "", {"manylinux": 2, "win": 3, "macosx": 1}),
+        ("workflow_dispatch", True, {"manylinux": 2, "win": 3, "macosx": 1}),
+        ("workflow_dispatch", False, {"manylinux": 1, "win": 1, "macosx": 1}),
+        ("schedule", "", {"manylinux": 1, "win": 1, "macosx": 1}),
+        ("push", "", {"manylinux": 1, "win": 1, "macosx": 1}),
+    ],
+)
+def test_in_how_many_parts_the_native_tests_of_a_platform_run(
+    event: str, pr_api_lane: bool | str, shards: dict[str, int]
+) -> None:
+    """Somebody waits for a pull request and the queue; nobody does for the nightly."""
+    given = job_of("build_wheels")["with"]["native_shards"]
+    found = {
+        platform: value_of(
+            given.removeprefix("${{").removesuffix("}}"),
+            {
+                "github": {"event_name": event},
+                "inputs": {"pr_api_lane": pr_api_lane},
+                "matrix": {"buildplat[1]": platform},
+            },
+        )
+        for platform in shards
+    }
+    assert found == shards
+
+
 @runs_steps
 def test_the_windows_lanes_keep_their_tier_in_the_merge_queue(tmp_path: Path) -> None:
     """There the Windows wheel job runs only the smoke tests in its build step.

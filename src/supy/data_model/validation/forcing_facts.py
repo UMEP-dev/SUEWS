@@ -33,6 +33,7 @@ __all__ = [
     "DRIVERS",
     "FORCING",
     "FORCING_FILE",
+    "NO_NUMBERS",
     "WITH_LIMITS",
     "fact_names",
     "forcing_facts",
@@ -63,6 +64,8 @@ _OF_COLUMN = (
 )
 #: Only for a column of :data:`WITH_LIMITS`.
 _OF_LIMITS = ("limits", "rows_outside", "line_outside")
+#: The facts that a message can name but a condition cannot compare.
+NO_NUMBERS = frozenset({"name", "limits", "first", "last"})
 #: The model looks for this number alone where it reads observed water use.
 _WATER_USE = "wuh"
 
@@ -152,8 +155,11 @@ def _lines_of_rows(path: Path, table: pd.DataFrame, kept: int) -> np.ndarray | N
     times = FORCING_REGISTRY.baseline_datetime_columns
     is_time = [name in times for name in _names(table)]
     rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
-    with path.open(encoding="utf-8") as file:
-        held = [n for n, text in enumerate(file, 1) if text.partition("!")[0].strip()]
+    try:
+        with path.open(encoding="utf-8") as file:
+            held = [n for n, t in enumerate(file, 1) if t.partition("!")[0].strip()]
+    except OSError:
+        return None
     # The first is the header.
     if len(held) != len(table) + 1 or len(rows) != kept:
         return None

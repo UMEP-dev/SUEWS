@@ -1294,7 +1294,8 @@ def load_SUEWS_Forcing_met_df_yaml(
             f"path_forcing must be a str, Path, or list — got {type(path_forcing).__name__}"
         )
 
-    tables = [_read_forcing_table(fn, source_contract) for fn in file_list]
+    # One after the other: a file is opened when those before it are in order.
+    tables = (_read_forcing_table(fn, source_contract) for fn in file_list)
     return _join_forcing_tables(tables, file_list, on_conflict, units=units)
 
 

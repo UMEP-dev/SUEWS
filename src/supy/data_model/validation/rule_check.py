@@ -95,10 +95,14 @@ class NotChecked:
 
 @dataclass(frozen=True)
 class Judged:
-    """A rule that was judged at one site, given by its index: it is met or not."""
+    """A rule that was judged at one site, given by its index: it is met or not.
+
+    ``column`` is that of the forcing file for a rule on each of them.
+    """
 
     rule: str
     site: int
+    column: str | None = None
 
 
 @dataclass(frozen=True)
@@ -398,7 +402,7 @@ def _judge(
     cases = list(rule.cases(known))
     if cases:  # A list without entries leaves nothing to judge.
         at = _sites(values) if bound.is_for_all_sites else (site,)
-        yield from (Judged(rule.name, each) for each in at)
+        yield from (Judged(rule.name, each, bound.column) for each in at)
     failed = [case for case in cases if not rule.requires.holds(case)]
     is_profile = any(_steps(values, address) for address in places.values())
     together = [failed] if is_profile and failed else [[case] for case in failed]

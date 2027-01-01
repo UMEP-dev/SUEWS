@@ -1025,18 +1025,30 @@ def decide_on_file(
 
     *said* are the texts of a function about the file. The rules on a file are judged on
     its *facts*, with the *document* beside them. A text stays unless a rule with its
-    words was judged, so that a rule on one subject leaves what is said of all others.
+    words was judged for its column, so that a rule on one subject or column leaves what
+    is said of all others.
     """
     from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
     from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
     rules = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
     report = check_config(document, rules=rules, files=facts)
-    beside = (STANDS_BESIDE.get(done.rule) for done in report.judged)
-    settled = {function.words for function in beside if function}
+    settled = {
+        (STANDS_BESIDE[done.rule].words, done.column)
+        for done in report.judged
+        if done.rule in STANDS_BESIDE
+    }
+
+    def is_settled(text: str) -> bool:
+        return any(
+            says(text, words)
+            and (column is None or f"`{column}`".casefold() in text.casefold())
+            for words, column in settled
+        )
+
     return (
         [found.message for found in report.findings if found.rule],
-        [text for text in said if not any(says(text, words) for words in settled)],
+        [text for text in said if not is_settled(text)],
     )
 
 

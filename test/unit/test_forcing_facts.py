@@ -406,6 +406,22 @@ def test_a_rule_that_names_a_fact_is_judged_with_the_file(
     assert not [f for f in without.findings if f.rule] + list(without.judged)
 
 
+@pytest.mark.parametrize("fact", ["file.name", "time.first", "Tair.limits"])
+def test_a_condition_cannot_be_on_a_fact_that_is_no_number(fact):
+    with pytest.raises(RuleError, match="is no number"):
+        bind_rules([_rule(condition=f"forcing.{fact} <= 0")])
+
+
+@pytest.mark.parametrize("column", sorted(WITH_LIMITS))
+def test_a_column_without_facts_keeps_what_is_said_of_it(full, column):
+    """That another column was judged does not settle this one."""
+    said = check_forcing(_set(column, np.inf)(full[0]))
+    facts = {f"forcing.{name}.rows_outside": 0 for name in WITH_LIMITS}
+    assert decide_on_file(said, {"sites": [{}]}, facts) == ([], [])
+    del facts[f"forcing.{column}.rows_outside"]
+    assert decide_on_file(said, {"sites": [{}]}, facts) == ([], said)
+
+
 def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
     """What a rule finds in a file stops the run, so a doubt would do so too."""
     with pytest.raises(RuleError, match="can only give 'cannot run'"):
@@ -465,6 +481,24 @@ def test_the_rules_decide_on_the_file_with_the_setting(written, monkeypatch):
         f"In {NAME}, column Tair has values that are infinite or outside"
     )
     assert f"first line: {LINE}." in new
+
+
+def test_a_line_is_left_out_where_the_file_cannot_be_read_again(
+    january, file, tmp_path
+):
+    table = loading._read_forcing_table(file)
+    gone = forcing_facts(_set("Tair", 99)(january), table, tmp_path / "gone", "gone")
+    assert gone["forcing.Tair.rows_outside"] == 1
+    assert not [name for name in gone if ".line_" in name]
+
+
+def test_a_list_is_read_file_by_file(file, tmp_path):
+    """What is wrong with the first file is told before the next one is opened."""
+    first = tmp_path / "first.txt"
+    table = loading._read_forcing_table(file).drop(columns="Tair")
+    table.to_csv(first, sep=" ", index=False, encoding="utf-8")
+    with pytest.raises(ValueError, match="Tair"):
+        loading.load_SUEWS_Forcing_met_df_yaml([first, tmp_path / "missing.txt"])
 
 
 def test_the_rows_and_the_header_are_of_one_reading(written, tmp_path, monkeypatch):

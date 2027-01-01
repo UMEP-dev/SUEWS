@@ -24,7 +24,14 @@ from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
 from ..core.read_when import NON_WATER_SURFACES
 from ..core.rule import Choice, Given, RuleError, in_list
 from ..core.rule_file import read_rules
-from .forcing_facts import DRIVERS, FORCING, FORCING_FILE, WITH_LIMITS, fact_names
+from .forcing_facts import (
+    DRIVERS,
+    FORCING,
+    FORCING_FILE,
+    NO_NUMBERS,
+    WITH_LIMITS,
+    fact_names,
+)
 from .read_conditions import compile_activation_graph, schema_unit
 from .value_uses import PERIOD, field_kind, is_list, steps_of
 
@@ -93,6 +100,12 @@ class BoundRule:
         """Whether the rule names a fact about a file that the configuration names."""
         named = (*self.reads.values(), *self.applies.values(), *self.shows.values())
         return any(address[1:] in fact_names() for address in named)
+
+    @property
+    def column(self) -> str | None:
+        """The one column of the forcing file that the condition is on, if it is so."""
+        facts = {a.split(".")[1] for a in self.reads.values() if a[1:] in fact_names()}
+        return facts.pop() if len(facts) == 1 and facts <= set(WITH_LIMITS) else None
 
 
 def _path(name: str) -> str:
@@ -388,6 +401,9 @@ def _bound_once(rule: Rule) -> BoundRule:
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):
         raise RuleError("it speaks of all sites together and of one site")
+    for name, address in {**reads, **applies}.items():
+        if address[1:] in fact_names() and name.rpartition(".")[2] in NO_NUMBERS:
+            raise RuleError(f"{name!r} is no number to compare")
     if bound.is_on_a_file and rule.gives != "cannot run":
         raise RuleError("a rule on a file can only give 'cannot run' so far")
     return bound

@@ -87,92 +87,6 @@
       "reason": "The model reads store_cap; store_max is only its first value where store_cap is missing."
     },
     {
-      "id": "co2-traffic-inactive-non-statistical",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.anthropogenic_emissions.co2.traffic_rate.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only where the emissions are computed from traffic (last digit of the method 4 to 6)."
-    },
-    {
-      "id": "co2-traffic-units-inactive-non-statistical",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.anthropogenic_emissions.co2.type_traffic_rate"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only where the emissions are computed from traffic (last digit of the method 4 to 6)."
-    },
-    {
-      "id": "anthropogenic-heat-day-profile-null-inactive-basis",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.anthropogenic_emissions.heat.(ah_min|ah_slope_cooling|ah_slope_heating).*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only by the methods that compute the heat from the air temperature with these slopes (last digit 1, 3, 4 or 6)."
-    },
-    {
-      "id": "anthropogenic-heat-building-share-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "snow_cold",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.anthropogenic_emissions.heat.qf0_beu.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only where the emissions are computed in detail (last digit of the method 4 to 6), with the CO2 flux (11 and above), or by the storage heat method ehc."
-    },
-    {
       "id": "anthropogenic-heat-population-profile-hour-inactive",
       "anchors": [
         "all_surfaces_baseline",
@@ -200,7 +114,7 @@
         "irrigation_and_dls"
       ],
       "path_patterns": [
-        "properties.anthropogenic_emissions.co2.(emission_co2_.*|emission_factor_co2_fuel|emission_factor_energy_vehicle|fraction_fossil_fuel_.*)"
+        "properties.anthropogenic_emissions.co2.fraction_fossil_fuel_.*"
       ],
       "mutations": {
         "omit": "dropped",
@@ -210,87 +124,6 @@
       "category": "inactive_optional",
       "owner_issue": "#2363",
       "reason": "Read only by the methods that also give the CO2 flux (11 and above)."
-    },
-    {
-      "id": "co2-vehicle-emission-factor-day-profile-null-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only by the methods that also give the CO2 flux (11 and above)."
-    },
-    {
-      "id": "irrigation-h-maintain-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "properties.irrigation.h_maintain"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only on a day with irrigation, and no day of these configurations has any."
-    },
-    {
-      "id": "irrigation-internal-water-use-inactive-no-day",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs"
-      ],
-      "path_patterns": [
-        "properties.irrigation.internalwateruse_h"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only on a day with irrigation, and no day of these configurations has any."
-    },
-    {
-      "id": "irrigation-daywatper-null-inactive-no-day",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "properties.irrigation.daywatper.*"
-      ],
-      "mutations": {
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only on a day with irrigation, and no day of these configurations has any."
     },
     {
       "id": "irrigation-null-inactive-observed",
@@ -298,7 +131,7 @@
         "observed_and_dyohm"
       ],
       "path_patterns": [
-        "properties.irrigation.daywat.*"
+        "properties.irrigation.daywat\\..*"
       ],
       "mutations": {
         "bare_null": "dropped"
@@ -306,26 +139,6 @@
       "category": "inactive_optional",
       "owner_issue": "#2363",
       "reason": "Read only where the water use is modelled; here it is observed."
-    },
-    {
-      "id": "snow-states-null-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "initial_states.\\w+.(snowfrac|icefrac|snowdens|snowpack|snowwater)"
-      ],
-      "mutations": {
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only with snow."
     },
     {
       "id": "stebbs-roof-and-outer-null-inactive-capacitance0",

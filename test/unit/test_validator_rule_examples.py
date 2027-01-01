@@ -186,6 +186,8 @@ def _not_used(kind: str, *numbers: int, facets: str = FACETS) -> tuple[str, ...]
 WALLS_LIKE_FIVE = {ENVELOPE: {"wall": FIVE}, **_layers("walls", LIKE_FIVE)}
 NO_WALL_LAYERS = _layers("walls", ...)
 BOTH = {"wall": BRICK, "roof": BRICK}
+TWO_WALLS = {ENVELOPE: {**BOTH, "wall_by_height": [BRICK] * 2}}
+ONE_WITHOUT = [0.2, 0.0, 0.1, 0.01, 0.01]
 ARCHETYPE = "sites[0].properties.building_archetype"
 EQUAL_AREAS = {
     f"{ARCHETYPE}.{name}": 100.0 for name in ("area_wall_external", "area_footprint")
@@ -1201,6 +1203,45 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 ((f"{LAND}.bsoil.waterdist", "to_soilstore on bsoil", "[0, 1]"),),
                 guidance=True,
                 refused=f"{LAND}.bsoil.waterdist",
+            ),
+        ],
+    ),
+    "building_envelope_layers": (  # gh#3584, the lists by height; those of a mark for
+        # insulation, which gives a warning, are in test_values_no_method_reads.py
+        "ERROR",
+        [
+            Example("two of three walls, EHC alone", {**EHC, **TWO_WALLS}),
+            Example(
+                "two of three walls, DyOHM",
+                {"model.physics.storage_heat": "dyohm", **TWO_WALLS},
+            ),
+            Example(
+                "two of three roofs, EHC and SPARTACUS",
+                {**SOLVED, ENVELOPE: {**BOTH, "roof_by_height": [BRICK] * 2}},
+                ((f"{ENVELOPE}.roof_by_height", "2", "3"),),
+            ),
+        ],
+    ),
+    "thermal_layers_positive": (  # gh#3584, layers that the envelope replaces
+        "ERROR",
+        [
+            Example(
+                "envelope for the walls, a wall",
+                {**SOLVED, ENVELOPE: {"wall": BRICK}, **_in_wall(1, dz=ONE_WITHOUT)},
+            ),
+            Example(
+                "envelope for the walls, a roof",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK},
+                    f"{FACETS}.roofs[1].thermal_layers.dz": ONE_WITHOUT,
+                },
+                ((f"{FACETS}.roofs[1].thermal_layers.dz", "0"),),
+            ),
+            Example(
+                "buildings, no envelope",
+                {**EHC, f"{SLAB}.dz": ONE_WITHOUT},
+                ((f"{SLAB}.dz", "0"),),
             ),
         ],
     ),

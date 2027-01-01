@@ -233,7 +233,10 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             "cannot run",
             f"{SITE}.building_archetype.envelope@count.roof_by_height",
             f"{SITE}.vertical_layers.nlayer",
+            "storage_heat is ehc and net_radiation is spartacus and "
             "vertical_layers.nlayer is between 1 and 15",
+            "model.physics.storage_heat",
+            "model.physics.net_radiation",
             f"{SITE}.vertical_layers.nlayer",
         ),
         "roofs_and_walls_for_each_layer": (
@@ -251,7 +254,7 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
         ),
         "envelope_with_one_insulation_layer": (
             "building_archetype.envelope.insulation_layers.roof_by_height <= 1",
-            "cannot run",
+            "doubt",
             f"{SITE}.building_archetype.envelope@insulation_layers.roof_by_height",
         ),
         "sites_share_one_measured_soil": (

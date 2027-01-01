@@ -27,17 +27,21 @@
   condition: >-
     each of building_archetype.envelope.count.wall_by_height,
     building_archetype.envelope.count.roof_by_height == vertical_layers.nlayer
-  when: vertical_layers.nlayer is between 1 and 15
+  when: >-
+    storage_heat is ehc and net_radiation is spartacus and vertical_layers.nlayer is
+    between 1 and 15
   yardstick: [vertical_layers.nlayer]
   message: >-
     The number of entries in {name} is {value}, but nlayer is {vertical_layers.nlayer}.
     Give one list of material layers for each layer of vertical_layers, the lowest first.
   gives: cannot run
   source: >-
-    No paper. Entry i is for layer i of vertical_layers. A number of layers that the run
-    cannot have is told of nlayer itself
+    No paper. Entry i is for layer i of vertical_layers. Only EHC with SPARTACUS reads
+    these lists. A number of layers that the run cannot have is told of nlayer itself
   passes:
   - vertical_layers.nlayer: 3
+    storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
     building_archetype.envelope:
       wall_by_height:
       - [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]
@@ -45,14 +49,23 @@
       - [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]
   fails:
   - vertical_layers.nlayer: 3
+    storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
     building_archetype.envelope:
       wall_by_height:
       - [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]
       - [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]
   - vertical_layers.nlayer: 3
+    storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
     building_archetype.envelope: {roof_by_height: []}
   skips:
-  - building_archetype.envelope: {wall: [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]}
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+    building_archetype.envelope: {wall: [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]}
+  - storage_heat: dyohm
+    vertical_layers.nlayer: 3
+    building_archetype.envelope: {wall_by_height: [[{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}]]}
 
 - name: envelope_with_one_insulation_layer
   condition: >-
@@ -65,9 +78,10 @@
   message: >-
     In {name}, {value} layers of one wall, roof, window or floor are marked as
     insulation. Mark one layer of each at most.
-  gives: cannot run
+  gives: doubt
   source: >-
-    No paper. The mark says which layer is the insulation of this part of the building
+    No paper. The mark says which layer is the insulation of this part of the building.
+    No method uses the mark yet, so the run goes ahead
   passes:
   - building_archetype.envelope:
       wall: [{thickness: 0.1, conductivity: 1, density: 1000, specific_heat_capacity: 1000}, {thickness: 0.1, conductivity: 0.04, density: 30, specific_heat_capacity: 1000, insulation: true}]

@@ -652,6 +652,8 @@ Building and radiation codes
 
       *Reported by:* :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
 
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
    building.envelope_incomplete
       The building envelope gives only one of the wall and the roof, so the slab of the building cannot be derived from it.
 
@@ -726,6 +728,8 @@ Building and radiation codes
       More than one layer of a building element is marked as insulation.
 
       *Reported by:* :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.slab_layers_mismatch
       Thermal layers given for the buildings are not used, because the building envelope gives other ones.

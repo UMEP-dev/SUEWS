@@ -424,18 +424,18 @@ def test_a_rule_is_judged_where_it_applies():
 
 
 @pytest.mark.parametrize(
-    ("co2", "where", "outcome"),
+    ("heat", "where", "outcome"),
     [
-        ("none", "needed", "no problem found"),
-        # The model reads the traffic in this run too, but makes no use of it.
-        ("none", "read", "runs with doubts"),
-        ("detailed", "needed", "runs with doubts"),
+        ("L11", "needed", "no problem found"),
+        # The model reads the density in this run too, but makes no use of it.
+        ("L11", "read", "runs with doubts"),
+        ("J11", "needed", "runs with doubts"),
     ],
 )
-def test_a_rule_can_wait_for_a_run_that_needs_the_value(co2, where, outcome):
-    traffic = "anthropogenic_emissions.co2.traffic_rate.holiday"
-    example = {"emissions": {"heat": "L11", "co2": {"anthropogenic": co2}}}
-    report = _judge(example | {traffic: -999}, f"{traffic} >= 0", judged_where=where)
+def test_a_rule_can_wait_for_a_run_that_needs_the_value(heat, where, outcome):
+    density = "anthropogenic_emissions.heat.popdensnighttime"
+    example = {"emissions": {"heat": heat}, density: 1.0}
+    report = _judge(example, f"{density} >= 5", judged_where=where)
     assert report.outcome == outcome
 
 

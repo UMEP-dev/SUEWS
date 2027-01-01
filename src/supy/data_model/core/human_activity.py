@@ -737,7 +737,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Maintain Height",
-            "required_when": _modelled_irrigation_read_when(),
+            "read_when": _modelled_irrigation_read_when(),
         },
     )
     faut: FlexibleRefValue(float) = Field(
@@ -830,6 +830,17 @@ class IrrigationParams(
             active=False, water_use_modelled=bool(water_use_ctx)
         )
         return inst
+
+    @field_validator("daywatper", mode="before")
+    @classmethod
+    def _read_null_days(cls, v: object) -> object:
+        """Read ``{value: null}`` of a day as null, as the days of `DayProfile` do."""
+        if not isinstance(v, Mapping):
+            return v
+        return {
+            day: None if _is_null_profile_payload(share) else share
+            for day, share in v.items()
+        }
 
     @field_validator("daywat", mode="after")
     @classmethod
@@ -1008,7 +1019,7 @@ class IrrigationParams(
             "unit": "mm h-1",
             "display_name": "Internal Water Use Rate",
             # Wherever some water use can follow: observed, or modelled on a day.
-            "required_when": read_when(
+            "read_when": read_when(
                 is_in(WATER_USE, "observed"),
                 *(
                     [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
@@ -1022,7 +1033,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Weekly Water Use Fraction",
-            "required_when_fields": _weekday_fields(on=True),
+            "read_when_fields": _weekday_fields(on=True),
         },
     )
     daywat: WeeklyProfile = Field(
@@ -1205,7 +1216,7 @@ def _human_metabolism_read_when() -> dict:
     )
 
 
-def _population_required_when() -> dict:
+def _population_read_when() -> dict:
     """State when the results depend on the population density.
 
     ``J11`` gives its heat per person. The heat of human metabolism, and with
@@ -1382,13 +1393,9 @@ class AnthropogenicHeat(
             "unit": "1",
             "display_name": "Building Fraction of Base QF",
             "range_description": "Physical fraction in 0.0-1.0; calibrate by site.",
-            # With observed QF it splits off the QF of buildings, which the
-            # EHC output group shows.
+            # It splits off the QF of buildings, which only these methods use and,
+            # also with observed QF, the EHC output group shows.
             "read_when": read_when(
-                _MODELLED_HEAT,
-                [is_in(EMISSIONS, "observed"), is_in(STORAGE_HEAT, "ehc")],
-            ),
-            "required_when": read_when(
                 is_in(EMISSIONS, *EMISSIONS_DETAILED, *EMISSIONS_CO2),
                 [
                     not_in(EMISSIONS, "stebbs"),
@@ -1408,7 +1415,7 @@ class AnthropogenicHeat(
             "unit": "W m-2 ha",
             "display_name": "QF Coefficient A",
             "range_description": "Sample range from benchmark/sample tables: 0.10-0.37 (working day); calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     qf_b: Optional[DayProfile] = Field(
@@ -1422,7 +1429,7 @@ class AnthropogenicHeat(
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient B",
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.01; calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     qf_c: Optional[DayProfile] = Field(
@@ -1436,7 +1443,7 @@ class AnthropogenicHeat(
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient C",
             "range_description": "Sample range from benchmark/sample tables: 0.0037-0.0400 (benchmark1 is ~0.007); calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     baset_cooling: Optional[DayProfile] = Field(
@@ -1489,7 +1496,7 @@ class AnthropogenicHeat(
             "default_description": (
                 "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site."
             ),
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
     ah_slope_cooling: Optional[DayProfile] = Field(
@@ -1505,7 +1512,7 @@ class AnthropogenicHeat(
             "default_description": (
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
         },
     )
     ah_slope_heating: Optional[DayProfile] = Field(
@@ -1523,7 +1530,7 @@ class AnthropogenicHeat(
             "default_description": (
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
-            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
     ahprof_24hr: Optional[HourlyProfile] = Field(
@@ -1551,7 +1558,7 @@ class AnthropogenicHeat(
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
-            "required_when": _population_required_when(),
+            "read_when": _population_read_when(),
         },
     )
     popdensnighttime: Optional[float] = Field(
@@ -1567,7 +1574,7 @@ class AnthropogenicHeat(
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
-            "required_when": _population_required_when(),
+            "required_when": _population_read_when(),
         },
         ge=0.0,
     )
@@ -1901,7 +1908,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "kg d-1",
             "display_name": "CO2 Point Source",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_factor_co2_fuel: Optional[FlexibleRefValue(float)] = Field(
@@ -1911,7 +1918,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol J-1",
             "display_name": "Emission Factor (umol CO2/J)",
             "default_description": "Sample benchmark value: 1.159 umol J^-1 (Ward et al. 2016, central London); calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_factor_energy_vehicle: Optional[FlexibleRefValue(float)] = Field(
@@ -1921,7 +1928,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "J km-1",
             "display_name": "Energy Emission Factor Vehicles",
             "range_description": "Sample range from benchmark/sample tables: 3.97e6-4.11e6 J km^-1; calibrate by site.",
-            "required_when": read_when(
+            "read_when": read_when(
                 is_in(EMISSIONS, *EMISSIONS_CO2), is_in(EMISSIONS, *EMISSIONS_DETAILED)
             ),
         },
@@ -1933,7 +1940,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "kg km-1",
             "display_name": "Fuel Carbon Emission Factor Vehicles",
             "default_description": "Sample benchmark value: 0.285 kg CO2 km^-1 (Ward et al. 2016, central London); calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     fraction_fossil_fuel_heating: Optional[FlexibleRefValue(float)] = Field(
@@ -1967,7 +1974,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol s-1",
             "display_name": "Maximum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 280.0 umol cap^-1 s^-1; calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_heat_metabolism_max: Optional[FlexibleRefValue(float)] = Field(
@@ -1987,7 +1994,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol s-1",
             "display_name": "Minimum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 120.0 umol cap^-1 s^-1; calibrate by site.",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_heat_metabolism_min: Optional[FlexibleRefValue(float)] = Field(
@@ -2063,7 +2070,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                 )
             ),
             "display_name": "Traffic Rate",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     type_traffic_rate: Optional[FlexibleRefValue(float)] = Field(
@@ -2072,7 +2079,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": None,
             "display_name": "Traffic Rate Type",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     profile_traffic_24hr: Optional[HourlyProfile] = Field(

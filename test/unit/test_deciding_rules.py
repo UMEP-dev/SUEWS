@@ -227,19 +227,20 @@ def test_a_rule_that_is_met_does_not_speak_for_one_held_back(monkeypatch):
 
 
 def test_a_wrong_value_that_no_function_sees_counts(monkeypatch):
-    # The start of the run reads the snow, also where no snow is simulated.
-    path = "sites[0].initial_states.paved.snowfrac"
-    document = sample_with({path: 2.0})
+    # Loading makes 1 of it.
+    path = f"{COVER}.paved.alb"
+    document = sample_with({path: True})
     assert _on(path, engine.validate(document)) == []
     SUEWSConfig(**document).validate_for_engine()
     monkeypatch.setenv(SETTING, "graph")
     (found,) = _on(path, engine.validate(document))
     assert found["severity"] == "ERROR"
-    assert "snowfrac (2.0) cannot be used" in found["message"]
-    # Loading takes a configuration that is still being filled in; a run does not.
-    loaded = SUEWSConfig(**document)
+    assert "alb (true) cannot be used" in found["message"]
+    # Saving takes a configuration that is still being filled in; a run does not.
+    loaded = SUEWSConfig(**sample_with({}))
+    loaded.sites[0].properties.land_cover.paved.__dict__["alb"] = True
     loaded.validate_for_serialisation()
-    with pytest.raises(ValueError, match=r"snowfrac \(2.0\) cannot be used"):
+    with pytest.raises(ValueError, match=r"alb \(true\) cannot be used"):
         loaded.validate_for_engine()
 
 
@@ -297,12 +298,12 @@ def test_the_check_before_a_run_names_a_value_once_and_its_site(monkeypatch):
     path = f"{COVER}.paved.alb"
     config = SUEWSConfig(**sample_with({}))
     config.sites[0].properties.land_cover.paved.alb = None
-    config.sites[0].initial_states.paved.snowfrac = 2.0
+    config.sites[0].properties.land_cover.bldgs.__dict__["alb"] = True
     monkeypatch.setenv(SETTING, "graph")
     with pytest.raises(ValueError, match="Critical validation failed") as refused:
         config.validate_for_engine()
     *_, first, second = str(refused.value).splitlines()
-    assert "snowfrac (2.0) cannot be used" in first
+    assert "bldgs.alb (true) cannot be used" in first
     assert first.startswith(config.sites[0].name)
     assert path.partition("properties.")[2] in second
     assert str(refused.value).count("paved.alb") == 1
@@ -589,7 +590,7 @@ def test_walls_by_height_have_the_list_as_their_place():
     walls = [[LAYER], [marked] * 2, [marked] * 3]
     edits = {"building_archetype.envelope": {"wall_by_height": walls}}
     report = engine.validate(sample_for({"storage_heat": "ehc", **edits}))
-    (found,) = (f for f in report.findings if f["severity"] == "ERROR")
+    (found,) = (f for f in report.findings if "as insulation" in f["message"])
     assert found["yaml_path"].endswith("envelope.wall_by_height")
     assert "building_archetype.envelope.wall_by_height, 3 layers" in found["message"]
 

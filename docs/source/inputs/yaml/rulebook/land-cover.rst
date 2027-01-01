@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (31 rules)
+.. list-table:: Land cover checks (30 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -60,9 +60,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - Require a positive finite ``lai_max`` on active vegetated surfaces.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
      - Require a leaf area that the growth of the leaves can start from.
@@ -586,42 +583,6 @@ missing value is left to the missing-parameter checks.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings)
-
-.. _validation-rule-thermal-layers-positive:
-
-Positive thermal layer values
------------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``thermal_layers_positive``
-
-*Applies when:* storage_heat is EHC, DyOHM, DyOHM building or STEBBS.
-
-Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
-
-- EHC reads all layers of every land-cover surface, whatever its fraction.
-  With SPARTACUS radiation it reads the roof and wall facets instead of
-  ``bldgs``.
-- DyOHM reads the outermost layer of every surface, DyOHM building the
-  outermost layer of ``bldgs``, and STEBBS the outermost layer of every
-  surface except ``bldgs``.
-- Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
-  layer counts as absent: that surface or facet stores no heat, and the
-  column is not judged. With explicit surface coupling, ``-999`` in the
-  first ``dz`` is enough. One exception: with explicit coupling and
-  SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
-  refused, because the run would never end.
-- Anywhere else, ``-999`` is refused like any other non-positive value.
-- With explicit EHC surface coupling the model gives no error for such a
-  layer, but the layer is refused there too. With SPARTACUS radiation, a bad
-  layer in ``water`` can keep the run from ever ending.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
 .. _validation-rule-vegetation-lai-min-positive:
 

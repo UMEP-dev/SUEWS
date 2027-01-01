@@ -115,7 +115,7 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
                 (-1.0, "value.out_of_range"),
             ],
             (f"{_STATES}.paved.snowpack", "schema_completeness"): [
-                (None, "field.missing")
+                (None, "field.needed_by_scheme")
             ],
             (f"{_STATES}.paved.snowfrac", "pydantic_model"): [
                 ("abc", "value.wrong_type")

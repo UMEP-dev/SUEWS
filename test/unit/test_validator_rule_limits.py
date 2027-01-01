@@ -560,7 +560,7 @@ CHANGED: dict[str, tuple[str, dict[str, Any]]] = {
 #: another rule refuses; constants inside a formula. A new limit of a rule needs an entry
 #: as well; no test notices if there is none.
 LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
-    ("active_scheme_nulls", "field.missing", "no_irrigation_day"): {
+    ("active_scheme_nulls", "field.needed_by_scheme", "no_irrigation_day"): {
         "irrigation.daywat.<weekday>": "..0 or 2..",
     },
     ("active_scheme_nulls", "field.needed_by_scheme", "no_beta_on_evergreens"): {
@@ -1421,7 +1421,7 @@ NEEDED = {
     ): "land_cover.grass.snowpack_limit",
     (
         "snow_initial_states_range",
-        "field.missing",
+        "field.needed_by_scheme",
         "spartacus",
     ): "initial_states.paved.snowfrac",
     (

@@ -222,7 +222,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - Judged with others
    * - ``snowalb``
      - number: ``>= 0`` and ``<= 1``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`
    * - ``dqndt``
@@ -377,27 +377,27 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``<surface>.snowfrac``
      - number: ``>= 0`` and ``<= 1``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
    * - ``<surface>.snowpack``
      - number: ``>= 0``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
    * - ``<surface>.icefrac``
      - number: ``>= 0`` and ``<= 1``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
    * - ``<surface>.snowwater``
      - number: ``>= 0``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
    * - ``<surface>.snowdens``
      - number: ``>= 0``
-     - always
+     - snow_use is enabled
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soilstore``
@@ -1484,17 +1484,17 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Site time zone from location <validation-rule-dls-timezone-fix>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`
    * - ``co2.emission_co2_point_source``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.emission_factor_co2_fuel``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_factor_energy_vehicle``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance; or emissions.co2.anthropogenic is detailed
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.fraction_fossil_fuel_heating``
@@ -1509,7 +1509,7 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - -
    * - ``co2.emission_co2_metabolism_max``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_heat_metabolism_max``
@@ -1519,7 +1519,7 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - -
    * - ``co2.emission_co2_metabolism_min``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_heat_metabolism_min``
@@ -1529,7 +1529,7 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - -
    * - ``co2.type_traffic_rate``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
      - -
    * - ``co2.profile_human_activity_24hr.{working_day,holiday}``
@@ -1542,9 +1542,14 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - emissions.co2.anthropogenic is detailed
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
-   * - ``co2.{traffic_rate,emission_factor_co2_vehicle}.{working_day,holiday}``
+   * - ``co2.traffic_rate.{working_day,holiday}``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``co2.emission_factor_co2_vehicle.{working_day,holiday}``
+     - number
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance
      - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.popdensnighttime``
@@ -1557,9 +1562,9 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
-   * - ``heat.{popdensdaytime,ah_min,qf_a}.{working_day,holiday}``
+   * - ``heat.popdensdaytime.{working_day,holiday}``
      - number
-     - emissions is not observed or stebbs
+     - emissions is not observed, {heat: L11}, {heat: L11_UPDATED} or stebbs; or emissions is not observed or stebbs, and storage_heat is ehc
      - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.ahprof_24hr.{working_day,holiday}``
@@ -1567,7 +1572,22 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
-   * - ``heat.{ah_slope_heating,ah_slope_cooling,baset_heating,qf_c,qf_b}.{working_day,holiday}``
+   * - ``heat.ah_slope_heating.{working_day,holiday}``
+     - number
+     - emissions.heat is L11 or L11_UPDATED
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
+     - -
+   * - ``heat.ah_slope_cooling.{working_day,holiday}``
+     - number
+     - emissions.heat is L11_UPDATED
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
+     - -
+   * - ``heat.ah_min.{working_day,holiday}``
+     - number
+     - emissions.heat is L11 or L11_UPDATED
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``heat.baset_heating.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
      - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
@@ -1577,9 +1597,19 @@ Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-ru
      - emissions.heat is J11 or L11_UPDATED
      - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
+   * - ``heat.{qf_c,qf_b}.{working_day,holiday}``
+     - number
+     - emissions.heat is J11
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
+     - -
+   * - ``heat.qf_a.{working_day,holiday}``
+     - number
+     - emissions.heat is J11
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
    * - ``heat.qf0_beu.{working_day,holiday}``
      - number
-     - emissions is not observed or stebbs; or emissions is observed, and storage_heat is ehc
+     - emissions.co2.anthropogenic is detailed or qf_linked; or emissions is not stebbs, and storage_heat is ehc
      - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
 
@@ -1604,7 +1634,7 @@ Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourl
      - Judged with others
    * - ``h_maintain``
      - number
-     - always
+     - water_use is modelled, and any of irrigation.daywat.monday, irrigation.daywat.tuesday, irrigation.daywat.wednesday, irrigation.daywat.thursday, irrigation.daywat.friday, irrigation.daywat.saturday, irrigation.daywat.sunday is 1
      - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`
      - -
    * - ``faut``
@@ -1624,7 +1654,7 @@ Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourl
      - :ref:`Irrigation season window <validation-rule-irrigation>`
    * - ``internalwateruse_h``
      - number
-     - always
+     - water_use is observed; or water_use is modelled, and irrigation.daywat.monday is 1; or water_use is modelled, and irrigation.daywat.tuesday is 1; or water_use is modelled, and irrigation.daywat.wednesday is 1; or water_use is modelled, and irrigation.daywat.thursday is 1; or water_use is modelled, and irrigation.daywat.friday is 1; or water_use is modelled, and irrigation.daywat.saturday is 1; or water_use is modelled, and irrigation.daywat.sunday is 1
      - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{wuprofm_24hr,wuprofa_24hr}.{working_day,holiday}``
@@ -1637,9 +1667,39 @@ Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourl
      - always
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Water use weekdays <validation-rule-irrigation-weekday-flags>`
      - -
-   * - ``daywatper.<weekday>``
+   * - ``daywatper.monday``
      - number
-     - always
+     - water_use is modelled, and irrigation.daywat.monday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.tuesday``
+     - number
+     - water_use is modelled, and irrigation.daywat.tuesday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.wednesday``
+     - number
+     - water_use is modelled, and irrigation.daywat.wednesday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.thursday``
+     - number
+     - water_use is modelled, and irrigation.daywat.thursday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.friday``
+     - number
+     - water_use is modelled, and irrigation.daywat.friday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.saturday``
+     - number
+     - water_use is modelled, and irrigation.daywat.saturday is 1
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``daywatper.sunday``
+     - number
+     - water_use is modelled, and irrigation.daywat.sunday is 1
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
 

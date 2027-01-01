@@ -1345,6 +1345,7 @@ def _ehc_column_absent(
 def layer_signs(
     site: LayerSite,
     sh_code: int | None,
+    from_envelope: Callable[..., bool],
     *,
     spartacus_on: bool,
     explicit_coupling: bool,
@@ -1353,7 +1354,8 @@ def layer_signs(
 
     EHC reads every layer of each land-cover surface whatever its fraction;
     with SPARTACUS it reads the roof and wall facets instead of ``bldgs``. A
-    column that EHC treats as absent stores no heat and is not judged. The
+    column that EHC treats as absent stores no heat and is not judged, nor is one
+    that *from_envelope* says the building envelope gives. The
     DyOHM schemes (6, 7 and 8) read only the outermost layer. Missing lists
     and entries that are not finite numbers are left to ``thermal_issues``
     and the DyOHM input checks.
@@ -1395,7 +1397,7 @@ def layer_signs(
         reads_layers, _ = surface_thermal_layer_contract(sh_code, surface)
         if sh_code is None or not reads_layers:
             continue
-        if ehc_on and spartacus_on and surface == "bldgs":
+        if ehc_on and surface == "bldgs" and (spartacus_on or from_envelope(surface)):
             continue
         check(
             _block(site.cover.get(surface)).get("thermal_layers"),
@@ -1405,6 +1407,8 @@ def layer_signs(
     if ehc_on and spartacus_on:
         for kind in FACETS:
             for idx, facet in enumerate(site.facets(kind)):
+                if from_envelope(kind, idx):
+                    continue
                 check(
                     _block(facet).get("thermal_layers"),
                     f"vertical_layers.{kind}[{idx}]",

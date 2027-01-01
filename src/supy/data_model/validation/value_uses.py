@@ -16,6 +16,7 @@ from enum import Enum
 from functools import cache
 from importlib import import_module
 from inspect import signature
+import math
 import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
@@ -530,7 +531,12 @@ class RunValues:
         return self._outcomes[address]
 
     def _not_read(self, segments: tuple[str, ...]) -> Outcome | None:
-        """Return the outcome of a field that the run does not read, else None."""
+        """Return the outcome of a field that the run does not read, else None.
+
+        Nor does it read the layers of a wall, roof or building that its envelope gives.
+        """
+        if self.strict and self._is_in_envelope(segments):
+            return Outcome("off")
         node = self.graph.nodes[pattern_of(".".join(segments))]
         holds, open_ = self._holds(node.condition, list(segments))
         if holds:
@@ -870,16 +876,20 @@ class RunValues:
     def _missing(self, address: str, segments: tuple[str, ...]) -> Outcome:
         """Return the outcome of a field that is not given: whether the run needs it.
 
-        Not where loading works the value out from others, nor for the layers of a wall,
-        roof or building that its envelope gives.
+        Not where loading works the value out from others.
         """
         node = self.graph.nodes[pattern_of(address)]
         if f"_derived_{node.name}" in node.owner.__private_attributes__:
             return Outcome("off")
         needed, open_ = self._holds(node.presence_condition, list(segments))
-        if needed is False or self._is_in_envelope(segments):
+        if needed is False:
             return Outcome("off")
         return Outcome("blocked", blocked_by=open_ or (address,))
+
+    def _is_nan(self, segments: tuple[str, ...]) -> bool:
+        """Return whether ``.nan`` stands at a place. The model gets null for it."""
+        entry = unwrap_entry(self._entry(segments))
+        return isinstance(entry, float) and math.isnan(entry)
 
     def _does_without(self, segments: tuple[str, ...]) -> bool:
         """Return whether a field is one of a pair that is left out as a whole.
@@ -916,7 +926,9 @@ class RunValues:
         if self.strict and self._does_without(segments):
             return Outcome("off")
         is_given, value = self._field(segments)
-        if self.strict and (not is_given or self._in_no_block(segments)):
+        if self.strict and (
+            not is_given or self._in_no_block(segments) or self._is_nan(segments)
+        ):
             return self._missing(address, segments)
         if value is None:
             return Outcome("blocked", blocked_by=(address,))

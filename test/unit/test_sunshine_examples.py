@@ -33,9 +33,10 @@ RULE = "sunshine_while_the_sun_is_up"
 
 @pytest.fixture(scope="module")
 def packaged() -> pd.DataFrame:
-    """Return the forcing file that the reader saw, by the time in each row.
+    """Return the packaged forcing file by the time in each row. Do not change it.
 
-    That is the packaged one, which then had sunshine at one midnight. Do not change it.
+    It has sunshine at one midnight, as it had when the reader saw it. The other rows
+    of 25 and 26 March 2012 are newer than the examples (gh#3618).
     """
     path = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
     df = pd.read_csv(str(path), sep=r"\s+")

@@ -346,7 +346,9 @@ def test_columns_and_times_are_for_the_reader(
 ):
     """No rule is on them, as no file that is read can have such a fault."""
     path = written()
-    change(pd.read_csv(file, sep=r"\s+")).to_csv(tmp_path / NAME, sep=" ", index=False)
+    change(pd.read_csv(file, sep=r"\s+")).to_csv(
+        tmp_path / NAME, sep=" ", index=False, encoding="utf-8"
+    )
     old, new = _in_both(path, monkeypatch)
     assert old == new
     read = [text for text in old if "does not cover" not in text]
@@ -475,12 +477,16 @@ def test_the_rows_and_the_header_are_of_one_reading(written, tmp_path, monkeypat
     def _read_then_replace(file: Path, *args: Any) -> pd.DataFrame:
         table = read(file, *args)
         seen.append(table)
-        table.drop(columns="qn").to_csv(tmp_path / NAME, sep=" ", index=False)
+        table.drop(columns="qn").to_csv(
+            tmp_path / NAME, sep=" ", index=False, encoding="utf-8"
+        )
         return table
 
     monkeypatch.setattr(loading, "_read_forcing_table", _read_then_replace)
     found = phase_a._validate_single_forcing_file(
-        tmp_path / NAME, tmp_path, document=yaml.safe_load(path.read_text("utf-8"))
+        tmp_path / NAME,
+        tmp_path,
+        document=yaml.safe_load(path.read_text(encoding="utf-8")),
     )
     assert len(seen) == 1
     assert ["column qn" in text for text in found] == [True]

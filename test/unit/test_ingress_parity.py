@@ -7,6 +7,7 @@ a value that no rule can read. The commands report this as a fault of the file.
 
 from datetime import UTC, date, datetime
 from importlib import resources
+from importlib.util import find_spec, module_from_spec
 import json
 import os
 from pathlib import Path
@@ -201,6 +202,18 @@ def test_a_comment_does_not_change_a_value(monkeypatch):
     monkeypatch.setitem(constructors, timestamp, lambda loader, node: node.value)
     for text in ("a: 2020-01-01", "a: 2020-01-01  # why?"):
         assert load_user_yaml(text) == {"a": date(2020, 1, 1)}
+
+
+@pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")
+def test_a_program_may_have_put_the_loader_of_libyaml_in_its_place(monkeypatch):
+    """Some do so to read faster. The module must still load, and refuse the same."""
+    monkeypatch.setattr(yaml, "SafeLoader", yaml.CSafeLoader)
+    spec = find_spec("supy.data_model.core._yaml_io")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.load_user_yaml("a: &b [1]\nc: *b") == {"a": [1], "c": [1]}
+    with pytest.raises(module.DuplicateKeyError):
+        module.load_user_yaml("a: 1\na: 2")
 
 
 @pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")

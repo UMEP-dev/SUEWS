@@ -1,4 +1,4 @@
-"""Read user YAML exactly as PyYAML does, and read and write it with libyaml."""
+"""Read user YAML with the same result with and without libyaml, and write it."""
 
 from __future__ import annotations
 
@@ -754,7 +754,7 @@ def _construct_binary(loader, node):
     return decoded
 
 
-class _UserLoader(_UserNodes, yaml.SafeLoader):
+class _UserLoader(_UserNodes, yaml.loader.SafeLoader):
     """Read with the scanner of PyYAML, whose errors quote the faulty line."""
 
 
@@ -764,7 +764,8 @@ _FastUserLoader = None
 if yaml.__with_libyaml__:
     _Composer = yaml.composer.Composer
 
-    class _LibyamlLoader(yaml.cyaml.CParser, yaml.SafeLoader):
+    # ``yaml.SafeLoader`` may be another class: some programs put CSafeLoader there.
+    class _LibyamlLoader(yaml.cyaml.CParser, yaml.loader.SafeLoader):
         """Scan with libyaml, and do all else as SafeLoader does."""
 
         def __init__(self, stream):
@@ -774,8 +775,6 @@ if yaml.__with_libyaml__:
             yaml.resolver.Resolver.__init__(self)
 
         # CParser would compose the nodes in C and not call ``compose_node``.
-        check_node = _Composer.check_node
-        get_node = _Composer.get_node
         get_single_node = _Composer.get_single_node
 
     class _FastUserLoader(_UserNodes, _LibyamlLoader):
@@ -906,14 +905,14 @@ class _ReadStream:
         self._next = iter(self._pieces)
 
     def text(self):
-        """Return the whole text, or None if there is a fault or the stream is binary."""
-        if self.fault or not isinstance(self._pieces[0], str):
+        """Return the whole text, or None if there is a fault or a piece is no text."""
+        if self.fault or not all(isinstance(piece, str) for piece in self._pieces):
             return None
         return "".join(self._pieces)
 
     def read(self, _size):
         piece = next(self._next, None)
-        if piece is None:
+        if piece is None and self.fault:
             raise self.fault
         return piece
 

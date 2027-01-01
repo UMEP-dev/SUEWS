@@ -129,6 +129,11 @@ def _plainly(value: Any) -> str:
     return _rounded(value, ROUND_HALF_EVEN) if _is_number(value) else str(value)
 
 
+def _in_full(value: Any) -> str:
+    """Write a value of a file so that it can be found there and told from a limit."""
+    return f"{value:.15g}" if _is_number(value) else str(value)
+
+
 @dataclass(frozen=True)
 class Comparison:
     """A condition: a value, and how it has to stand to another value or a number.
@@ -640,6 +645,8 @@ class Rule:
                 name = self.subject
             if name in self.requires.names:
                 return self.requires.shown(name, values)
+            if name in self.shows:
+                return _in_full(values[name])
             return _plainly(values[name])
 
         return _SHOWN.sub(lambda m: shown(m[1]), self.message)

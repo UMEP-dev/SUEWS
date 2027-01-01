@@ -1032,7 +1032,8 @@ def decide_on_file(
 
     rules = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
     report = check_config(document, rules=rules, files=facts)
-    settled = {STANDS_BESIDE[done.rule].words for done in report.judged}
+    beside = (STANDS_BESIDE.get(done.rule) for done in report.judged)
+    settled = {function.words for function in beside if function}
     return (
         [found.message for found in report.findings if found.rule],
         [text for text in said if not any(says(text, words) for words in settled)],

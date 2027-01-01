@@ -35,7 +35,7 @@ def _sample() -> dict[str, Any]:
 def sample_facts() -> dict[str, Any]:
     """Return the facts about the forcing file of the sample. Do not change them."""
     path = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
-    return forcing_facts(load_SUEWS_Forcing_met_df_yaml(str(path)), path)
+    return forcing_facts(load_SUEWS_Forcing_met_df_yaml(str(path)), path, path.name)
 
 
 def facts_for(example: dict[str, Any]) -> dict[str, Any]:

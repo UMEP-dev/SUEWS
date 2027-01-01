@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import os
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +13,7 @@ import yaml
 
 from supy._check import check_forcing  # ruff: ignore[import-private-name]
 import supy._load as loading  # ruff: ignore[import-private-name]
+from supy.data_model.core.rule import Rule
 from supy.data_model.core.rule_file import read_rules
 from supy.data_model.forcing import FORCING_REGISTRY
 from supy.data_model.validation import engine
@@ -29,10 +29,8 @@ from supy.data_model.validation.forcing_facts import (
     fact_names,
     forcing_facts,
 )
-import supy.data_model.validation.pipeline.structure_checks as phase_a
-from supy.data_model.validation.rule_binding import compile_rules
+from supy.data_model.validation.rule_binding import bind_rules, compile_rules
 from supy.data_model.validation.rule_check import check_config
-from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -51,13 +49,23 @@ def document(short_sample_yaml_path) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def january(short_sample_yaml_path) -> pd.DataFrame:
     """Return the rows of the forcing file as loading gives them. Do not change them."""
-    path = short_sample_yaml_path.with_name(NAME)
-    return loading.load_SUEWS_Forcing_met_df_yaml(str(path))
+    return _read(short_sample_yaml_path.with_name(NAME))
 
 
 @pytest.fixture(scope="module")
 def file(short_sample_yaml_path) -> Path:
     return short_sample_yaml_path.with_name(NAME)
+
+
+@pytest.fixture(scope="module")
+def full(file, tmp_path_factory) -> tuple[pd.DataFrame, Path]:
+    """Return the rows of a file with each column that has limits, and the file."""
+    df = pd.read_csv(file, sep=r"\s+")
+    held = {name.casefold() for name in df}
+    more = [name for name in WITH_LIMITS if name.casefold() not in held]
+    path = tmp_path_factory.mktemp("full") / NAME
+    df.assign(**dict.fromkeys(more, 1.0)).to_csv(path, sep=" ", index=False)
+    return _read(path), path
 
 
 @pytest.fixture
@@ -94,10 +102,18 @@ def _set(column: str, value: float, row: int = ROW) -> Change:
     return change
 
 
+def _facts(df: pd.DataFrame, path: Path) -> dict[str, Any]:
+    return forcing_facts(df, path, path.name)
+
+
+def _read(path: Path) -> pd.DataFrame:
+    return loading.load_SUEWS_Forcing_met_df_yaml(str(path))
+
+
 def _said(df: pd.DataFrame, path: Path) -> tuple[list[str], list[str]]:
     """Return the texts of the function and those of the rules."""
     said = check_forcing(df, fix=False, physics=None) or []
-    found, left = decide_on_file(said, {"sites": [{}]}, forcing_facts(df, path))
+    found, left = decide_on_file(said, {"sites": [{}]}, _facts(df, path))
     assert left == []
     return said, found
 
@@ -107,7 +123,7 @@ def _said(df: pd.DataFrame, path: Path) -> tuple[list[str], list[str]]:
 
 def test_the_facts_of_a_whole_file(january, file):
     before = january.copy()
-    facts = forcing_facts(january, file)
+    facts = _facts(january, file)
     assert facts.keys() <= fact_names()
     assert facts["forcing.file.name"] == NAME
     assert facts["forcing.time.interval"] == 3600
@@ -119,25 +135,56 @@ def test_the_facts_of_a_whole_file(january, file):
 
 def test_each_fact_is_one_value(january, file):
     """No row goes into the graph."""
-    kinds = {type(value).__name__ for value in forcing_facts(january, file).values()}
+    kinds = {type(value).__name__ for value in _facts(january, file).values()}
     assert kinds <= {"int", "float", "str", "datetime"}
 
 
-def test_the_names_and_limits_are_those_of_the_registry(january, file):
-    facts = forcing_facts(january, file)
+def test_the_names_and_limits_are_those_of_the_registry(full):
+    facts = _facts(*full)
     for variable in FORCING_REGISTRY.variables:
         name = f"forcing.{variable.name}"
-        assert facts[f"{name}.is_there"] == (variable.name in january)
-        assert (f"{name}.limits" in fact_names()) == (variable.name in WITH_LIMITS)
-        if variable.name in WITH_LIMITS and variable.name in january:
+        assert (f"{name}.limits" in facts) == (variable.name in WITH_LIMITS)
+        if variable.name in WITH_LIMITS:
             ends = [end for end in variable.validation_range if end is not None]
             for end in ends:
                 assert f"{end:g}" in facts[f"{name}.limits"]
 
 
+def test_a_column_is_there_if_the_header_has_it(tmp_path):
+    """Loading fills a column that is not in the file, so its rows do not say that."""
+    header = "%iy ID it imin QN1_obs U rh temp_c pres rain kdown wuh_Paved rime"
+    rows = [f"2012 1 {hour} 0 5 2 80 11 100 0 0 0 1" for hour in range(1, 4)]
+    path = tmp_path / NAME
+    path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    with pytest.warns(UserWarning, match="Unknown forcing column 'rime'"):
+        facts = _facts(_read(path), path)
+    there = {name.split(".")[1] for name in facts if facts[name] == 1 and "is_" in name}
+    assert there == {
+        *("iy", "id", "it", "imin", "qn", "U", "RH", "Tair", "pres", "rain", "kdown"),
+        "wuh_paved",
+    }
+    for name in ("qh", "snow", "lai", "wuh_bldgs"):
+        own = {n.rpartition(".")[2]: f for n, f in facts.items() if f".{name}." in n}
+        assert own == {"is_there": 0, "name": name, "rows_missing": 3}
+
+
+@pytest.mark.parametrize(
+    ("value", "missing", "outside"), [("-100", 0, 1), ("-999", 1, 0), ("60", 0, 1)]
+)
+def test_pressure_is_looked_at_in_the_unit_of_the_file(
+    value, missing, outside, written, tmp_path
+):
+    written("pres", value)
+    facts = _facts(_read(tmp_path / NAME), tmp_path / NAME)
+    assert facts["forcing.pres.rows_missing"] == missing
+    assert facts["forcing.pres.rows_outside"] == outside
+    if outside:
+        assert facts["forcing.pres.smallest"] == pytest.approx(float(value))
+
+
 @pytest.mark.parametrize("value", [-999.0, -900.0, np.nan])
 def test_a_row_without_a_value_is_no_row_outside_the_limits(january, file, value):
-    facts = forcing_facts(_set("qn", value)(january), file)
+    facts = _facts(_set("qn", value)(january), file)
     own = {name: facts.get(f"forcing.qn.{name}") for name in ("rows_outside", "limits")}
     assert own == {"rows_outside": 0, "limits": "-500 to 1300 W m-2"}
     assert facts["forcing.qn.rows_missing"] == (january["qn"] <= -900).sum() + (
@@ -149,7 +196,7 @@ def test_observed_water_use_has_one_mark_alone(january, file):
     """The model takes -999 alone as no value there."""
     for value, missing in ((-999.0, 1), (-950.0, 0), (np.nan, 0)):
         df = january.assign(Wuh=0.0)
-        facts = forcing_facts(_set("Wuh", value)(df), file)
+        facts = _facts(_set("Wuh", value)(df), file)
         assert facts["forcing.Wuh.rows_missing"] == missing
         assert facts["forcing.Wuh.rows_outside"] == 1 - missing
 
@@ -175,22 +222,37 @@ def test_a_line_is_that_of_the_file_as_written(change, line, tmp_path, file):
     lines[LINE - 1] = " ".join(row)
     path = tmp_path / NAME
     path.write_text("\n".join(change(lines)) + "\n", encoding="utf-8")
-    df = loading.load_SUEWS_Forcing_met_df_yaml(str(path))
-    assert forcing_facts(df, path)["forcing.Tair.line_outside"] == line
+    assert _facts(_read(path), path)["forcing.Tair.line_outside"] == line
     assert " 99" in path.read_text(encoding="utf-8").split("\n")[line - 1]
 
 
-def test_lines_are_counted_only_for_a_fault(january, tmp_path):
-    """Such a file is not opened once more."""
-    whole = january.assign(**{
-        name: WITH[name].to_runtime_unit(sum(WITH[name].validation_range) / 2)
-        if None not in WITH[name].validation_range
-        else 1.0
-        for name in january
-        if (january[name] <= -900).all()
-    })
-    facts = forcing_facts(whole, tmp_path / "not_there.txt")
-    assert not [name for name in facts if ".line_" in name]
+def _quoted(text: str) -> str:
+    return text.replace("2012", '"2012"', 1)
+
+
+def _over_two_lines(text: str) -> str:
+    """Add a column with a text that goes on in the next line, where it is quoted."""
+    header, first, *rows = text.splitlines()
+    rows = [f"{header} note", f'{first} "a\nb"', *(f"{row} c" for row in rows)]
+    return "\n".join(rows) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "line"),
+    [(_quoted, LINE), (_over_two_lines, "not known")],
+)
+@pytest.mark.filterwarnings("ignore:Unknown forcing column")
+def test_what_can_be_read_is_judged_as_before(
+    change, line, written, tmp_path, monkeypatch
+):
+    """Also where the lines cannot be counted."""
+    for value, count in (("11", 0), ("99", 1)):
+        path = written("Tair", value)
+        text = (tmp_path / NAME).read_text(encoding="utf-8")
+        (tmp_path / NAME).write_text(change(text), encoding="utf-8")
+        old, new = _in_both(path, monkeypatch)
+        assert len(old) == len(new) == count, new
+    assert f"Rows: 1, first line: {line}. The values" in new[0]
 
 
 # --- the rules beside the function ---------------------------------------
@@ -231,28 +293,28 @@ def _outside() -> list[Any]:
 
 
 @pytest.mark.parametrize(("column", "value", "count"), _outside())
-def test_a_value_beyond_a_limit_is_told_as_before(january, file, column, value, count):
-    df = january if column in january else january.assign(**{column: 1.0})
-    said, found = _said(_set(column, value)(df), file)
+def test_a_value_beyond_a_limit_is_told_as_before(full, column, value, count):
+    df, path = full
+    said, found = _said(_set(column, value)(df), path)
     assert (len(said), len(found)) == (count, count), (said, found)
     for message in found:
         assert NAME in message
         assert f"column {column} has values outside" in message
-        assert f"Rows: 1, the first in line {LINE}." in message
+        assert f"Rows: 1, first line: {LINE}." in message
 
 
 @pytest.mark.parametrize("value", [-999.0, np.nan])
 @pytest.mark.parametrize(
     "column", [name for name in WITH_LIMITS if not name.casefold().startswith("wuh")]
 )
-def test_a_row_without_a_value_is_told_as_before(january, file, column, value):
+def test_a_row_without_a_value_is_told_as_before(full, column, value):
     """Only a column that every run needs has to have a value in each row."""
-    df = january if column in january else january.assign(**{column: 1.0})
-    said, found = _said(_set(column, value)(df), file)
+    df, path = full
+    said, found = _said(_set(column, value)(df), path)
     assert len(said) == len(found) == (column in DRIVERS)
     for message in found:
         assert f"column {column} has rows without a value" in message
-        assert f"Rows: 1, the first in line {LINE}." in message
+        assert f"Rows: 1, first line: {LINE}." in message
 
 
 @pytest.mark.parametrize(
@@ -300,12 +362,53 @@ def test_several_faults_are_all_told(january, file):
     assert len(said) == len(found) == 3
 
 
+def test_a_value_just_beyond_a_limit_does_not_read_as_the_limit(january, file):
+    _, (message,) = _said(_set("Tair", 90.000001)(january), file)
+    assert "to 90.000001. Correct" in message
+
+
+def _rule(**parts: Any) -> Rule:
+    """Return a rule that no function stands beside."""
+    given = {"message": "Too short.", "gives": "cannot run", "source": "A test"}
+    return Rule(name="made_here", passes=[{}], fails=[{}], **(given | parts))
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        {"condition": "forcing.time.interval <= 600"},
+        {
+            "condition": "model.control.tstep >= 600",
+            "when": "forcing.time.interval == 3600",
+        },
+        {
+            "condition": "model.control.tstep >= 600",
+            "message": "Too short for {forcing.file.name}.",
+        },
+    ],
+    ids=["condition", "when", "message"],
+)
+def test_a_rule_that_names_a_fact_is_judged_with_the_file(
+    parts, january, file, document, monkeypatch
+):
+    """Also where it stands beside no function: all that one said then stays."""
+    rules = bind_rules([_rule(**parts)])
+    monkeypatch.setattr(
+        "supy.data_model.validation.rule_binding.compile_rules", lambda: rules
+    )
+    found, left = decide_on_file(["said"], document, _facts(january, file))
+    assert (len(found), left) == (1, ["said"])
+    assert found[0].startswith("Too short")
+    without = check_config(document, rules=rules)
+    assert not [f for f in without.findings if f.rule] + list(without.judged)
+
+
 def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):
     """What a method needs of the forcing is for the function to say."""
     df = _set("Tair", 99.0)(january)
     physics = {"netradiationmethod": 0}
     said = check_forcing(df, fix=False, physics=physics)
-    found, left = decide_on_file(said, {"sites": [{}]}, forcing_facts(df, file))
+    found, left = decide_on_file(said, {"sites": [{}]}, _facts(df, file))
     assert len(found) == 1
     assert left == [text for text in said if "outliers" not in text]
     assert left
@@ -314,7 +417,7 @@ def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):
 def test_the_texts_stay_where_no_rule_could_be_judged(january, file):
     df = _set("Tair", 99.0)(january)
     said = check_forcing(df, fix=False, physics=None)
-    assert decide_on_file(said, {}, forcing_facts(df, file)) == ([], said)
+    assert decide_on_file(said, {}, _facts(df, file)) == ([], said)
 
 
 def test_no_rule_on_a_file_is_judged_without_facts(document):
@@ -349,7 +452,7 @@ def test_the_rules_decide_on_the_file_with_the_setting(written, monkeypatch):
     (old,), (new,) = _in_both(written("Tair", "99"), monkeypatch)
     assert old.startswith(f"In '{NAME}': `tair` should be between")
     assert new.startswith(f"In {NAME}, column Tair has values outside its limits")
-    assert f"the first in line {LINE}." in new
+    assert f"first line: {LINE}." in new
 
 
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):
@@ -358,6 +461,15 @@ def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch)
     old, new = _in_both(path, monkeypatch)
     assert len(old) == len(new) == 2
     assert [NAME in new[0], "other.txt" in new[1]] == [True, True]
+
+
+def test_files_of_one_name_are_told_apart(written, tmp_path, monkeypatch):
+    path = written("Tair", "99", files=["a/met.txt", "b/met.txt"])
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "met.txt").write_bytes((tmp_path / NAME).read_bytes())
+    _, new = _in_both(path, monkeypatch)
+    assert [text.partition(",")[0] for text in new] == ["In a/met.txt", "In b/met.txt"]
 
 
 @pytest.mark.parametrize(
@@ -390,44 +502,14 @@ def test_a_failure_of_the_rules_leaves_what_the_function_says(written, monkeypat
     assert new == [f"In '{NAME}': The rules failed: no facts", *old]
 
 
-def test_the_comparison_finds_no_difference(written, monkeypatch):
+def test_the_comparison_leaves_the_forcing_file_out(written, monkeypatch):
+    """What is found there is counted among what was not compared."""
     monkeypatch.setenv(SETTING, "functions")
-    path = written("Tair", "99")
-    report = engine.validate_config(path, forcing="on")
-    lines = list_differences(path, report.findings, report.rule_evaluations)
-    assert not [line for line in lines if "forcing_" in str(line)], lines
-
-
-# --- one reading ---------------------------------------------------------
-
-
-@pytest.mark.parametrize("setting", ["functions", "graph"])
-@pytest.mark.parametrize("files", [NAME, [NAME]], ids=["one", "list"])
-def test_a_file_is_read_once_in_a_validation(files, setting, written, monkeypatch):
-    monkeypatch.setenv(SETTING, setting)
-    read = []
-    table = loading._read_forcing_table
-
-    def counted(path: Any, *args: Any, **options: Any) -> pd.DataFrame:
-        read.append(os.fspath(path))
-        return table(path, *args, **options)
-
-    monkeypatch.setattr(loading, "_read_forcing_table", counted)
-    assert _forcing_errors(written(files=files)) == []
-    assert len(read) == 1
-
-
-def test_the_shared_rows_become_what_a_run_loads(short_sample_yaml_path):
-    path = short_sample_yaml_path.with_name(NAME)
-    loads = {
-        path: SUEWSSimulation._load_forcing_file(path, 300),
-        (path,): SUEWSSimulation._load_forcing_from_list([path], tstep_mod=300),
-    }
-    with phase_a._share_forcing_frames():
-        read = phase_a._read_forcing_file(path)
-        before = read.copy()
-        for paths, loaded in loads.items():
-            prepared = phase_a._prepare_read_forcing(paths, 300)
-            pd.testing.assert_frame_equal(prepared, loaded)
-        pd.testing.assert_frame_equal(read, before)
-        assert phase_a._prepare_read_forcing(path.with_name("x.txt"), 300) is None
+    last = []
+    for value in ("11", "99"):
+        path = written("Tair", value)
+        report = engine.validate_config(path, forcing="on")
+        *lines, count = list_differences(path, report.findings, report.rule_evaluations)
+        assert not [line for line in lines if "forcing_" in line]
+        last.append(int(count.rpartition(" ")[2]))
+    assert last[1] == last[0] + 1

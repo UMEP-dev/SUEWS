@@ -373,7 +373,7 @@ def _judge(
         if outcome.state == "value"
     }
     known |= {
-        name: "none" if fact.state == "off" else fact.value
+        name: "not known" if fact.state == "off" else fact.value
         for name, a in bound.shows.items()
         for fact in (values.outcome(a),)
     }

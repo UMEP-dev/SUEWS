@@ -5,7 +5,7 @@
   condition: forcing.column.rows_outside <= 0
   message: >-
     In {forcing.file.name}, column {forcing.column.name} has values outside its limits
-    ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, the first in line
+    ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, first line:
     {forcing.column.line_outside}. The values of the column go from
     {forcing.column.smallest} to {forcing.column.largest}. Correct them, and check that
     the column has this unit.
@@ -22,7 +22,7 @@
   condition: forcing.driver.rows_missing <= 0
   message: >-
     In {forcing.file.name}, column {forcing.driver.name} has rows without a value. Rows:
-    {forcing.driver.rows_missing}, the first in line {forcing.driver.line_missing}.
+    {forcing.driver.rows_missing}, first line: {forcing.driver.line_missing}.
     Every run needs this column, so fill these gaps.
   gives: cannot run
   source: No paper. The model has no other source for these values

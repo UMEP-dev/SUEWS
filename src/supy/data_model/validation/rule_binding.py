@@ -90,8 +90,9 @@ class BoundRule:
 
     @property
     def is_on_a_file(self) -> bool:
-        """Whether the rule needs a fact about a file that the configuration names."""
-        return any(a[1:] in fact_names() for a in self.reads.values())
+        """Whether the rule names a fact about a file that the configuration names."""
+        named = (*self.reads.values(), *self.applies.values(), *self.shows.values())
+        return any(address[1:] in fact_names() for address in named)
 
 
 def _path(name: str) -> str:

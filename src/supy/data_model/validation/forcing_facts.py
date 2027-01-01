@@ -9,7 +9,8 @@ The names have three parts. The one in the middle is a column by its name in the
 registry, ``file`` for the file as a whole, or ``time`` for the times of its rows. Only a
 file that was read has facts: one with a gap in its times, or without a needed column, is
 refused before. A line is that of the file as written, with the header, comments, empty
-lines and rows that were left out as repeated.
+lines and rows that were left out as repeated. It is left out where the lines cannot be
+counted.
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def fact_names() -> frozenset[str]:
     )
 
 
-def forcing_facts(df_forcing: pd.DataFrame, path: Path) -> dict[str, Any]:
+def forcing_facts(df_forcing: pd.DataFrame, path: Path, called: str) -> dict[str, Any]:
     """Return the facts about one forcing file by their names.
 
     Parameters
@@ -87,8 +88,10 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path) -> dict[str, Any]:
         The rows as loading gives them, before they are brought to the time step of the
         model. It is not changed.
     path : Path
-        The file that the rows come from. It is opened only to count lines, as far as
-        the last row to point at.
+        The file that the rows come from. It is read once more, for its header and its
+        lines: loading adds the columns that a file does not have.
+    called : str
+        The file as the configuration names it. Two files can have the same last part.
 
     Returns
     -------
@@ -96,9 +99,13 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path) -> dict[str, Any]:
         Numbers, texts and times. A fact that there is not, such as the smallest value
         of a column without values, is left out.
     """
+    from ..._load import _read_forcing_table  # ruff: ignore[import-outside-top-level]
+
+    table = _read_forcing_table(path)
+    header = _names(table)
     index = df_forcing.index
     parts = {
-        "file": {"name": path.name},
+        "file": {"name": called},
         "time": {
             "first": index[0].to_pydatetime(),
             "last": index[-1].to_pydatetime(),
@@ -106,9 +113,11 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path) -> dict[str, Any]:
         },
     }
     for variable in FORCING_REGISTRY.variables:
-        is_there = variable.name in df_forcing.columns
-        parts[variable.name] = {"is_there": int(is_there)} | (
-            _of_column(df_forcing[variable.name], variable) if is_there else {}
+        is_there = variable.name in header
+        parts[variable.name] = {"is_there": int(is_there), "name": variable.name} | (
+            _of_column(df_forcing[variable.name], variable)
+            if is_there
+            else {"rows_missing": len(index)}
         )
     facts = {
         f"{FORCING}.{part}.{fact}": value
@@ -117,31 +126,37 @@ def forcing_facts(df_forcing: pd.DataFrame, path: Path) -> dict[str, Any]:
         if value is not None
     }
     rows = [name for name in facts if name.rpartition(".")[2].startswith("line_")]
-    if rows:
-        lines = _lines_of_rows(path, max(facts[name] for name in rows))
-        facts |= {name: lines[facts[name]] for name in rows}
+    lines = _lines_of_rows(path, table, len(index)) if rows else None
+    for name in rows:
+        row = facts.pop(name)
+        if lines is not None:
+            facts[name] = int(lines[row])
     return facts
 
 
-def _lines_of_rows(path: Path, last: int) -> list[int]:
-    """Return the line of the file for each row that was kept, up to row *last*.
+def _names(table: pd.DataFrame) -> list[str | None]:
+    """Return the name in the registry of each column as loading finds it, else None."""
+    found = (
+        FORCING_REGISTRY.by_file_name(str(name).lstrip("%")) for name in table.columns
+    )
+    return [variable and variable.name for variable in found]
 
-    Loading leaves out comments, empty lines and a row that is there already. No two
-    rows that it keeps have the same time.
+
+def _lines_of_rows(path: Path, table: pd.DataFrame, kept: int) -> np.ndarray | None:
+    """Return the line of the file for each of the *kept* rows, None if that is not sure.
+
+    *table* has all rows of the file. Loading leaves out a row that is there already, and
+    no two rows that it keeps have the same time. Comments and empty lines are no rows.
     """
     times = FORCING_REGISTRY.baseline_datetime_columns
-    kept: dict[tuple[float, ...], int] = {}
+    is_time = [name in times for name in _names(table)]
+    rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
     with path.open(encoding="utf-8") as file:
-        split = ((n, text.partition("!")[0].split()) for n, text in enumerate(file, 1))
-        rows = ((number, held) for number, held in split if held)
-        _, header = next(rows)
-        found = [FORCING_REGISTRY.by_file_name(name) for name in header]
-        at = [i for i, column in enumerate(found) if column and column.name in times]
-        for number, held in rows:
-            kept.setdefault(tuple(float(held[i]) for i in at), number)
-            if len(kept) > last:
-                break
-    return list(kept.values())
+        held = [n for n, text in enumerate(file, 1) if text.partition("!")[0].strip()]
+    # The first is the header.
+    if len(held) != len(table) + 1 or len(rows) != kept:
+        return None
+    return np.array(held[1:])[rows]
 
 
 def _first(rows: np.ndarray) -> int | None:
@@ -155,16 +170,14 @@ def _of_column(column: pd.Series, variable: ForcingVariable) -> dict[str, Any]:
     What is called a line is the number of the row here, from 0.
     """
     values = pd.to_numeric(column, errors="coerce").to_numpy(dtype=float)
-    missing = _without_value(values, variable)
-    held = values[~missing & ~np.isnan(values)]
-    facts = {
-        "name": variable.name,
-        "rows_missing": int(missing.sum()),
-        "line_missing": _first(missing),
-    }
+    # Loading leaves the mark for no value as it is where it changes the unit.
+    is_mark = values == FORCING_REGISTRY.missing_value
+    in_file = np.where(is_mark, values, variable.to_file_unit(values))
+    missing = _without_value(in_file, variable)
+    held = in_file[~missing & ~np.isnan(in_file)]
+    facts = {"rows_missing": int(missing.sum()), "line_missing": _first(missing)}
     if held.size:
-        ends = variable.to_file_unit(np.array([held.min(), held.max()]))
-        facts |= {"smallest": float(ends[0]), "largest": float(ends[1])}
+        facts |= {"smallest": float(held.min()), "largest": float(held.max())}
     if variable.validation_range is None:
         return facts
     low, high = (
@@ -187,7 +200,8 @@ def _of_column(column: pd.Series, variable: ForcingVariable) -> dict[str, Any]:
 def _without_value(values: np.ndarray, variable: ForcingVariable) -> np.ndarray:
     """Return the rows with the mark for no value, or with nothing at all.
 
-    Observed water use has one exact mark. Anything else in it counts as a value.
+    *values* are in the unit of the file. Observed water use has one exact mark. Anything
+    else in it counts as a value.
     """
     if _WATER_USE in {variable.name.casefold(), str(variable.fallback).casefold()}:
         return values == FORCING_REGISTRY.missing_value

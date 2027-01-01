@@ -138,7 +138,7 @@ on:
         type: string
         default: ''
       pr_api_lane:
-        description: 'Enable the pull-request sharding and the core-test guard on a manual dispatch (Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
+        description: 'Enable the pull-request sharding and the core-test guard on a manual dispatch (native lane in 2 shards on Linux and 3 on Windows, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
         type: boolean
         default: false
       cost_markers:
@@ -625,7 +625,11 @@ jobs:
       # The quoted runner label is the containment key, so that one label never
       # matches as a part of another.
       run_native_tests: ${{ needs.build_mcp.result == 'success' && contains(needs.determine_matrix.outputs.native_buildplat || needs.determine_matrix.outputs.buildplat, format('"{0}"', matrix.buildplat[0])) }}
-      native_shards: ${{ (matrix.buildplat[1] == 'manylinux' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true))) && 2 || 1 }}
+      # Three shards on Windows, two on Linux: from 28 December 2026 to 1 January
+      # 2027 the unsharded Windows job was the last test job to end in 54 of the
+      # 57 merge-queue runs that had it. In a replay of those runs a fourth shard
+      # gains almost nothing, because a Linux lane then mostly ends last (#3610).
+      native_shards: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) && (matrix.buildplat[1] == 'win' && 3 || matrix.buildplat[1] == 'manylinux' && 2) || 1 }}
       run_os_compat: ${{ needs.build_mcp.result == 'success' && contains(needs.determine_matrix.outputs.os_compat_buildplat || needs.determine_matrix.outputs.buildplat, format('"{0}"', matrix.buildplat[0])) }}
       run_abi3_smoke: ${{ needs.build_mcp.result == 'success' && needs.determine_matrix.outputs.abi3_smoke_python != '[]' && contains(needs.determine_matrix.outputs.abi3_smoke_buildplat || '[]', format('"{0}"', matrix.buildplat[0])) }}
       abi3_smoke_python_json: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}

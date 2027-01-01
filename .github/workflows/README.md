@@ -91,7 +91,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
     manylinux x86_64` builds the Fortran probe libraries once in parallel with
     the wheel;
   - `native | cp312 | manylinux x86_64 shard K-of-2` runs Linux native tests in
-    two shards.
+    two shards. Where Windows is built too, its native tests run in three
+    (`native | cp312 | win AMD64 shard K-of-3`).
 
   `test layout` (`scripts/suews/ci_test_layout.py`) turns the call's
   inputs into those jobs; small tiers (`smoke`, `core`, `cfg`) and
@@ -126,7 +127,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   path-handling changes. It is read live when the run starts, so add it and
   then re-run the workflow (or push). The `pr_api_lane` dispatch input
   (backward-compatible input key) enables the pull-request sharding
-  layout (Linux `native` 2-way sharded, split Linux
+  layout (`native` in two shards on Linux and three on Windows, split Linux
   full-physics shards) and `Core-test guard (Linux)` on a manual dispatch so
   the PR layout can be measured on a branch.
 - The nightly `Tolerance spread` group (`tolerance-spread-reusable.yml`, also on

@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
-import io
 import operator
 import re
 import sys
@@ -26,9 +25,11 @@ _SAFE_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 MAX_REPEATED_ENTRIES = 1_000_000
 _MAX_DEPTH = 128
 #: What libyaml accepts or reads otherwise than the scanner of PyYAML: a tab, the '?' of
-#: a flow collection, a tag, a byte order mark, a directive, and a comment that follows
-#: '|' or '>' without a space.
-_READ_DIFFERENTLY = re.compile(r"[\t?!\ufeff]|^%|[|>][-+\d]*#", re.MULTILINE)
+#: a flow collection, a tag, a byte order mark, a directive (a line that begins with
+#: '%'), and a comment that follows '|' or '>' without a space.
+_READ_DIFFERENTLY = re.compile(
+    r"[\t?!\ufeff]|(?<![^\r\n\x85\u2028\u2029])%|[|>][-+\d]*#"
+)
 _SCALARS = frozenset((str, bytes, int, float, bool, type(None)))
 _MERGE = "tag:yaml.org,2002:merge"
 _NULL = "tag:yaml.org,2002:null"
@@ -761,25 +762,24 @@ _UserLoader.add_constructor("tag:yaml.org,2002:binary", _construct_binary)
 
 _FastUserLoader = None
 if yaml.__with_libyaml__:
+    _Composer = yaml.composer.Composer
 
-    class _LibyamlScanner(
-        yaml.composer.Composer,
-        yaml.cyaml.CParser,
-        yaml.constructor.SafeConstructor,
-        yaml.resolver.Resolver,
-    ):
-        """Scan with libyaml, and compose in Python so that ``compose_node`` is called."""
+    class _LibyamlLoader(yaml.cyaml.CParser, yaml.SafeLoader):
+        """Scan with libyaml. All else is as in SafeLoader, also what is added to it."""
 
         def __init__(self, stream):
             yaml.cyaml.CParser.__init__(self, stream)
-            yaml.composer.Composer.__init__(self)
+            _Composer.__init__(self)
             yaml.constructor.SafeConstructor.__init__(self)
             yaml.resolver.Resolver.__init__(self)
 
-    class _FastUserLoader(_UserNodes, _LibyamlScanner):
-        """Read what both scanners read alike, several times as fast."""
+        # CParser would compose the nodes in C and not call ``compose_node``.
+        check_node = _Composer.check_node
+        get_node = _Composer.get_node
+        get_single_node = _Composer.get_single_node
 
-    _FastUserLoader.add_constructor("tag:yaml.org,2002:binary", _construct_binary)
+    class _FastUserLoader(_UserNodes, _LibyamlLoader):
+        """Read what both scanners read alike, several times as fast."""
 
 
 def _check_tag_edge(loader, node, mapping_key):
@@ -884,6 +884,38 @@ def _refuse_duplicate_keys(loader, root):
     visit(root, "")
 
 
+class _ReadStream:
+    """What a stream holds, to be read again as PyYAML reads it.
+
+    PyYAML reads a stream in pieces. Bytes that cannot be decoded are a fault of the
+    piece they are in, and the error gives the line where that piece begins.
+    """
+
+    def __init__(self, stream):
+        self.name = getattr(stream, "name", "<file>")  # for the errors
+        self.fault = None
+        self._pieces = []
+        try:
+            while not self._pieces or self._pieces[-1]:
+                self._pieces.append(stream.read(4096))
+        except ValueError as exc:
+            self.fault = exc
+        self._next = iter(self._pieces)
+
+    def text(self):
+        """Return the whole text, or None if there is a fault or the stream is binary."""
+        if self.fault or not isinstance(self._pieces[0], str):
+            return None
+        return "".join(self._pieces)
+
+    def read(self, _size):
+        for piece in self._next:
+            return piece
+        if self.fault:
+            raise self.fault
+        return self._pieces[-1]
+
+
 def _load_with(loader_class, source, limit):
     loader = loader_class(source)
     try:
@@ -907,11 +939,9 @@ def load_user_yaml(text_or_stream: Any, *, limit=MAX_REPEATED_ENTRIES) -> Any:
     are always those of PyYAML.
     """
     source = text = text_or_stream
-    if hasattr(text_or_stream, "read"):
-        text = text_or_stream.read()
-        source = io.BytesIO(text) if isinstance(text, bytes) else io.StringIO(text)
-        # An error says which file it is about.
-        source.name = getattr(text_or_stream, "name", "<file>")
+    if hasattr(source, "read"):
+        source = _ReadStream(source)
+        text = source.text()
     if (
         _FastUserLoader is not None
         and isinstance(text, str)

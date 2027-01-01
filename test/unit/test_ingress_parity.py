@@ -153,6 +153,8 @@ ONLY_LIBYAML_READS = [
     "a: [b? , c]",
     "---\na: b\n...\n\ufeff",
     "%YAML 1.1#\n---\na: 1",
+    "# b\n%YAML 1.1#\n---\na: 1",
+    "# b\r%YAML 1.1#\r---\ra: 1",
     "a: |#\n  text\n",
     "a: >-#\n  text\n",
 ]
@@ -180,6 +182,16 @@ def test_an_error_names_the_file_and_quotes_the_line(tmp_path):
     assert f'in "{path}", line 3' in str(refused.value)
     with pytest.raises(yaml.YAMLError, match=r"\n    sites: \[1, 2\n"):
         load_user_yaml(path.read_text(encoding="utf-8"))
+
+
+def test_a_file_that_is_not_utf_8_is_a_fault_of_the_yaml(tmp_path):
+    """Whatever stands before the faulty byte, the error names the file and a line."""
+    path = tmp_path / "site.yml"
+    path.write_bytes(b"a: 1\n" * 5000 + b"b: caf\xe9\n")
+    with path.open(encoding="utf-8") as file, pytest.raises(yaml.YAMLError) as refused:
+        load_user_yaml(file)
+    assert "can't decode byte 0xe9" in str(refused.value)
+    assert f'in "{path}", line ' in str(refused.value)
 
 
 @pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")

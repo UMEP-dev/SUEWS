@@ -31,6 +31,7 @@ from ..._run_period import required_rows
 from ...util._missing import SUEWS_MISSING_THRESHOLD
 from ..core.forcing_validation import SM_ONLY_BETWEEN, valid_rows
 from ..forcing import FORCING_REGISTRY
+from .saved_state import SAVED_FILE, saved_values
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -143,18 +144,22 @@ class Hours(NamedTuple):
 
 @cache
 def fact_names() -> frozenset[str]:
-    """Return the name of every fact that there can be."""
+    """Return the name of every fact about a file that there can be.
+
+    Those of a saved state come from ``saved_state.saved_facts``.
+    """
     parts = {"file": _OF_FILE, "time": _OF_TIME, "sunshine": _OF_SUNSHINE}
     columns = (variable.name for variable in FORCING_REGISTRY.variables)
     parts |= dict.fromkeys(columns, _OF_COLUMN)
     parts |= dict.fromkeys(WITH_LIMITS, _OF_COLUMN + _OF_LIMITS)
     of_run = {"time": _OF_RUN_TIME, **dict.fromkeys(OBSERVATIONS, _OF_OBSERVATION)}
-    return frozenset(
+    of_forcing = frozenset(
         f"{first}.{part}.{fact}"
         for first, its_parts in ((FORCING, parts), (RUN, of_run))
         for part, facts in its_parts.items()
         for fact in facts
     )
+    return of_forcing | saved_values() | {SAVED_FILE}
 
 
 def facts_called(name: str) -> tuple[str, ...]:

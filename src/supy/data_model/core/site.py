@@ -1224,7 +1224,7 @@ class DectrProperties(VegetatedSurfaceProperties):
         ),
         ValueUse(
             "@porosity.start",
-            {"start": "sites.*.initial_states.dectr.porosity_id@start"},
+            {"start": "sites.*.initial_states.dectr.porosity_id"},
             when=read_when(gt(".sfr", 0.0)),
         ),
         # What the leaves can make of it in a run, whatever the season.

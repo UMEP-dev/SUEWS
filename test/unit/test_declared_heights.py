@@ -27,7 +27,7 @@ from supy.data_model.validation.rules.site_kernels import (
     SMALLEST_ROUGHNESS_LENGTH,
     computed_roughness_heights,
 )
-from supy.data_model.validation.saved_state import with_saved_states
+from supy.data_model.validation.saved_state import saved_facts, with_saved_states
 from supy.data_model.validation.value_uses import Outcome, RunValues
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -116,7 +116,9 @@ def _documents(cover: str, **options: str) -> Iterator[tuple[str, dict[str, Any]
 
 
 def _declared(document: Any, result: str, saved: Any = None) -> Outcome:
-    return RunValues(document, saved).outcome(f"{SITE}@{result}")
+    return RunValues(document, files=saved_facts(saved, None)).outcome(
+        f"{SITE}@{result}"
+    )
 
 
 def _findings(
@@ -385,7 +387,7 @@ def test_a_continued_run_starts_from_the_saved_porosity():
     assert len(_findings(rule, judged, below)) == 1
     assert _findings(rule, judged, above) == []
     missing = _declared(document, "computed_forcing_height", {grid: {}})
-    assert missing.blocked_by == ("sites[0].initial_states.dectr.porosity_id@saved",)
+    assert missing.blocked_by == ("sites[0].initial_states.dectr.porosity_id",)
 
 
 @pytest.mark.parametrize(

@@ -17,7 +17,6 @@ __all__ = [
     "if_number",
     "in_metres",
     "largest_usual_frontal_area",
-    "nothing",
     "number_above_none",
     "soil_water_that_stays",
     "total",
@@ -30,18 +29,14 @@ _NO_AREA, _SWITCHED_ON = 1e-12, 0.5
 _GROUND = ("paved", "grass", "bsoil", "water")
 
 
-def nothing() -> None:
-    """Return that there is no such value."""
-
-
-def if_new(value: float, saved: Mapping[str, float]) -> float | None:
+def if_new(value: float, saved: Mapping[str, str]) -> float | None:
     """Return the *value* that a new run starts with, None where a run goes on."""
     return None if saved else value
 
 
 def soil_water_that_stays(
     store: float,
-    saved: Mapping[str, float],
+    saved: Mapping[str, str],
     capacity: float,
     snow_cover: Mapping[str, float],
 ) -> float | None:
@@ -49,14 +44,12 @@ def soil_water_that_stays(
 
     *snow_cover* is given for a surface that keeps water above its capacity only where
     snow covers all of it. None too where a new run starts with a capacity below 10 mm:
-    then no water above it is accepted, whether the model leaves it or not.
+    then no water above it is accepted, whether the model leaves it or not. *saved* names
+    the state that a run goes on from, and is empty for a new run.
     """
     if any(cover < 1 for cover in snow_cover.values()):
         return None
-    if saved:
-        ((_, left_behind),) = saved.items()
-        return left_behind
-    return None if capacity < SOILSTORE_DRY_START_MM else store
+    return store if saved or capacity >= SOILSTORE_DRY_START_MM else None
 
 
 def in_metres(depth: float) -> float | None:

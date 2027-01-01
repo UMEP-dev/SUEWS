@@ -6,7 +6,7 @@ The rules stand as data in ``supy.data_model.rules``; ``core.rule_file`` reads t
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Context, Decimal
 from functools import cached_property
@@ -25,6 +25,7 @@ __all__ = [
     "Rule",
     "RuleError",
     "in_list",
+    "written_in_full",
 ]
 
 #: How far two values may lie apart and still be equal, as the model allows for the sum
@@ -72,8 +73,8 @@ _IN_TURN = re.compile(
     r"|(?<=\brun\.)observation(?=\.)|(?<=\bneeds\.)observation\b",
     re.ASCII,
 )
-#: What stands in front of a fact about a file that the configuration names.
-_OF_A_FILE = ("forcing.", "run.")
+#: What stands in front of a fact about the forcing or about a saved state.
+_OF_A_FILE = ("forcing.", "run.", "saved.")
 _WORD = r"[A-Za-z]\w*"
 _CHOICE = re.compile(
     rf"\s*({_NAME})\s+is\s+(?:one\s+of\s+({_WORD}(?:\s*,\s*{_WORD})+)|({_WORD}))\s*",
@@ -131,9 +132,12 @@ def _plainly(value: Any) -> str:
     return _rounded(value, ROUND_HALF_EVEN) if _is_number(value) else str(value)
 
 
-def _in_full(value: Any) -> str:
+def written_in_full(value: Any) -> str:
     """Write a value of a file so that it can be found there and told from a limit."""
-    return f"{value:.15g}" if _is_number(value) else str(value)
+    if not _is_number(value):
+        return str(value)
+    text = f"{value:.15g}"
+    return text if float(text) == value else repr(value)  # ruff: ignore[float-equality-comparison]
 
 
 @dataclass(frozen=True)
@@ -433,6 +437,9 @@ class Rule:
           takes, at its time step. ``run.observation.`` stands for each column that an
           option can need, and ``model.physics.needs.observation > 0`` in ``when`` says
           that one does. A rule is on the file or on the run, not on both.
+        - ``saved.paved.soilstore`` is a fact about the saved state that a run goes on
+          from, for a rule that a new run is not judged by. Most rules need none: for
+          such a run ``initial_states.paved.soilstore`` is the saved value.
         - A time, such as ``run.time.first`` or ``model.control.start_time``, can be
           held against another time and shown in the message, and nothing else. It is
           no number and no ``yardstick``.
@@ -441,7 +448,7 @@ class Rule:
         a value that the rule names, or for the name of the method chosen, and
         ``{i}`` for the ``i`` at which the condition is not met. Where the condition
         begins with one value, or with ``each of`` several, ``{name}`` is the one that
-        fails and ``{value}`` its number. A fact about the forcing file, such as
+        fails and ``{value}`` its number. A fact about a file, such as
         ``{forcing.file.name}``, can be shown also where the condition does not name it.
         What ``when`` names and is worked out from options of the model alone is shown
         as these options: ``net_radiation: observed``.
@@ -653,11 +660,12 @@ class Rule:
             if all(part.holds(case) for part in self.applies if self.by_entry(part)):
                 yield case
 
-    def tell(self, values: Values) -> str:
+    def tell(self, values: Values, in_full: Container[float] = ()) -> str:
         """Return the message with the values of a case in it.
 
         ``entry`` in *values* says how to call the entry of a list in place of ``[i]``,
-        and ``called`` what a calculated value is about in the file.
+        and ``called`` what a calculated value is about in the file. The numbers
+        *in_full* are not rounded, as the reader is told them in other words too.
         """
 
         def shown(name: str) -> str:
@@ -666,10 +674,12 @@ class Rule:
                 return called.replace("[i]", values.get("entry", "[i]"))
             if name == "value":
                 name = self.subject
+            if _is_number(values[name]) and values[name] in in_full:
+                return written_in_full(values[name])
             if name in self.requires.names:
                 return self.requires.shown(name, values)
             if name in self.shows:
-                return _in_full(values[name])
+                return written_in_full(values[name])
             return _plainly(values[name])
 
         return _SHOWN.sub(lambda m: shown(m[1]), self.message)

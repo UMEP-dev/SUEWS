@@ -26,6 +26,7 @@ from ..core.rule import Choice, Comparison, Given, RuleError, in_list
 from ..core.rule_file import read_rules
 from ..core.value_use import STEP, TIME
 from .forcing_facts import (
+    FORCING,
     FORCING_FILE,
     IN_TURN,
     NO_NUMBERS,
@@ -37,7 +38,8 @@ from .forcing_facts import (
     facts_called,
 )
 from .read_conditions import compile_activation_graph, schema_unit
-from .value_uses import PERIOD, field_kind, is_list, steps_of
+from .saved_state import SAVED
+from .value_uses import PERIOD, address_of_fact, field_kind, is_list, steps_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -109,13 +111,17 @@ class BoundRule:
 
     @property
     def is_about(self) -> frozenset[str]:
-        """What the rule needs facts about: ``forcing``, the file as written, or ``run``."""
+        """What the rule needs facts about.
+
+        That is ``forcing``, the file as written, ``run``, its rows that the run takes,
+        or ``saved``, the state that the run goes on from.
+        """
         return frozenset(fact.partition(".")[0] for fact in self.facts)
 
     @property
     def is_on_a_file(self) -> bool:
-        """Whether the rule names a fact about a file that the configuration names."""
-        return bool(self.is_about)
+        """Whether the rule names a fact about the forcing."""
+        return not self.is_about.isdisjoint({FORCING, RUN})
 
     @property
     def column(self) -> str | None:
@@ -128,13 +134,20 @@ class BoundRule:
         return columns.pop() if len(columns) == 1 else None
 
 
+def _fact(address: str) -> str:
+    """Return the name of the fact about a file at *address*, else an empty text."""
+    fact = address.rpartition("@")[2]
+    return fact if fact in fact_names() else ""
+
+
 @cache
 def _facts_behind(address: str) -> frozenset[str]:
-    """Return the facts about a file that the value at *address* is made from."""
-    if address[1:] in fact_names():
-        return frozenset({address[1:]})
+    """Return the facts about a file that the value at *address* cannot do without."""
+    if fact := _fact(address):
+        return frozenset({fact})
     use = compile_activation_graph().uses.get(address)
-    reads = use.reads if use else ()
+    # A member of a group is left out where there is no such fact.
+    reads = [read for read in use.reads if read.member is None] if use else ()
     return frozenset(fact for read in reads for fact in _facts_behind(read.address))
 
 
@@ -233,7 +246,7 @@ def _address(term: str) -> str:
 def _single(name: str, called: str) -> str:
     """Return the address of the one field or calculated value called *name*."""
     if name in fact_names():
-        return f"@{name}"
+        return address_of_fact(name)
     graph = compile_activation_graph()
     before, _, result = name.partition(".")
     if before == _ALL_SITES:
@@ -269,9 +282,13 @@ def _single(name: str, called: str) -> str:
 
 
 def _unit(address: str) -> str | None:
-    """Return the unit that a field or a calculation declares; a fact has none."""
-    if address[1:] in fact_names():
-        return None
+    """Return the unit that a field or a calculation declares; a fact has none.
+
+    A saved value has that of the field of ``initial_states`` that it stands in for.
+    """
+    if fact := _fact(address):
+        field = fact.replace(SAVED, "sites.*.initial_states", 1)
+        return schema_unit(field) if address == f"sites.*@{fact}" else None
     if "@" in address:
         return compile_activation_graph().uses[address].declared.unit
     return schema_unit(address)
@@ -279,7 +296,7 @@ def _unit(address: str) -> str | None:
 
 def _is_time(address: str) -> bool:
     """Return whether there is a time at an address."""
-    if address[1:] in fact_names():
+    if _fact(address):
         return address.rpartition(".")[2] in TIMES
     return address in PERIOD or ("@" in address and _unit(address) == TIME)
 
@@ -456,10 +473,12 @@ def _bound_once(rule: Rule) -> BoundRule:
         if "@" in address and _unit(address) == STEP:
             raise RuleError(f"{name!r} is only a step of a calculation")
     for name, address in {**reads, **applies}.items():
-        if address[1:] in fact_names() and name.rpartition(".")[2] in NO_NUMBERS:
+        if _fact(address) and name.rpartition(".")[2] in NO_NUMBERS:
             raise RuleError(f"{name!r} is no number to compare")
     if len(bound.is_about) > 1:
-        raise RuleError("it speaks of the file as written and of the rows of the run")
+        both = {FORCING: "the file as written", RUN: "the rows of the run"}
+        about = [both.get(part, "the saved state") for part in sorted(bound.is_about)]
+        raise RuleError(f"it speaks of {' and of '.join(about)}")
     if RUN in bound.is_about and rule.gives != "cannot run":
         raise RuleError(
             "a rule on the rows of the run can only give 'cannot run' so far"

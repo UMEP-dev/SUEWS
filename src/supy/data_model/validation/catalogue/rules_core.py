@@ -2476,6 +2476,10 @@ class ValidationContext:
     # rules read them in place of ``initial_states`` (``..saved_state``). Empty
     # where the state cannot be used; None where the run starts afresh.
     saved_states: Mapping[int, Mapping[str, Any]] | None = None
+    # The file of that state as it was named; None where it was no file.
+    saved_file: str | None = None
+    # The configuration without the values of that state in it.
+    written: Mapping[str, Any] = field(init=False, repr=False, compare=False)
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
     # What the conditions of the fields are asked about; built when first asked.
     _switches: SwitchInspection | None = field(
@@ -2483,6 +2487,7 @@ class ValidationContext:
     )
 
     def __post_init__(self):
+        as_written = self.yaml_data
         object.__setattr__(
             self, "yaml_data", with_saved_states(self.yaml_data, self.saved_states)
         )
@@ -2500,6 +2505,9 @@ class ValidationContext:
                 object.__setattr__(self, f.name, norm)
             elif f.name != "model":
                 object.__setattr__(self, f.name, self._deep_freeze(value))
+        starts_afresh = self.saved_states is None
+        written = self.yaml_data if starts_afresh else self._deep_freeze(as_written)
+        object.__setattr__(self, "written", written)
         view = TypedConfigView.from_mapping(
             Frozen(self.yaml_data), live=self.model is not None
         )
@@ -2968,10 +2976,14 @@ class RulesRegistry:
             rule_blocks_profile = meta.blocks(active_profile)
             try:
                 speaks = applies and rule_id not in replaced
-                raw_results = scope.run(rule_id, rule_fn, context) if speaks else ()
-                if deciding is not None:
+                raw_results = name_saved_values(
+                    scope.run(rule_id, rule_fn, context) if speaks else (),
+                    context,
+                    context.saved_file if by_rules else None,
+                )
+                if deciding is not None:  # The rules name the saved values themselves.
                     raw_results = deciding.decide(rule_id, raw_results)
-                for raw_result in name_saved_values(raw_results, context):
+                for raw_result in raw_results:
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

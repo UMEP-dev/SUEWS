@@ -29,6 +29,7 @@ from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
 )
+from supy.data_model.validation.saved_state import saved_facts
 from supy.data_model.validation.value_uses import Outcome, RunValues
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -107,8 +108,7 @@ class Start(BaseModel):
         ),
         ValueUse(
             ".alb_id@start",
-            {"saved": ".alb_id@saved", "fresh": ".alb_id@configured"},
-            select="continued",
+            {"value": ".alb_id@configured"},
         ),
     )
 
@@ -170,7 +170,8 @@ def _document(*, method: Any = 2, state=None, **plants):
 
 
 def _outcome(document, address, saved=None):
-    return RunValues(document, saved, graph=GRAPH).outcome(f"sites[0]{address}")
+    files = saved_facts(saved, None)
+    return RunValues(document, files=files, graph=GRAPH).outcome(f"sites[0]{address}")
 
 
 # --- the declarations --------------------------------------------------------
@@ -210,7 +211,11 @@ def _with(*uses, base=Site):
         (ValueUse("@x", {"height": "sites.*.{nmae}.height"}), "there is no"),
         (ValueUse(".gone@x", {"height": ".trees.height"}), "there is no"),
         (ValueUse("x", {"height": ".trees.height"}), "cannot name a result"),
-        (ValueUse("@saved", {"height": ".trees.height"}), "cannot name a result"),
+        (ValueUse("@written", {"height": ".trees.height"}), "cannot name a result"),
+        (
+            ValueUse("@saved.file.name", {"height": ".trees.height"}),
+            "cannot name a result",
+        ),
         (ValueUse("@x", {"height": ".trees.note"}), "holds no single value"),
         (ValueUse("@x", {"height": ".trees"}), "holds no single value"),
         (ValueUse("@x", {"height": ".trees.layers"}), "holds no single value"),
@@ -221,7 +226,7 @@ def _with(*uses, base=Site):
         ),
         (
             ValueUse("@x", {"start": ".initial_states.evetr.alb_id@saved"}),
-            "cannot be",
+            "there is no",
         ),
         (
             ValueUse(
@@ -263,9 +268,14 @@ def _with(*uses, base=Site):
         (
             ValueUse(
                 "@x",
-                {"saved": ".trees.height@saved", "fresh": ".trees.height"},
+                {"saved": ".trees.height", "fresh": ".grass.height"},
                 select="continued",
             ),
+            "selects between two inputs",
+        ),
+        # A saved value is that of one site, and the file that of all.
+        (
+            ValueUse("@x", {"height": "@saved.snowalb"}, by="made_up:twice"),
             "there is no",
         ),
         (
@@ -406,12 +416,12 @@ def test_a_calculation_gets_texts_and_blocks_in_a_plain_form():
 
 
 def test_the_saved_state_holds_nothing_for_the_layers_of_a_roof():
-    layer = {"saved": ".snowfrac@saved", "fresh": ".snowfrac"}
+    fact = "sites.*@saved.roofs.0.snowfrac"
 
     class Layer(BaseModel):
         snowfrac: float = 0.0
         value_uses: ClassVar[tuple[ValueUse, ...]] = (
-            ValueUse(".snowfrac@start", layer, select="continued"),
+            ValueUse("@start", {"height": fact}, by="made_up:twice"),
         )
 
     class WithRoofs(States):
@@ -491,12 +501,13 @@ def test_each_site_has_its_own_inputs_and_saved_state():
     assert fresh.outcome("sites[1]@margin").value == pytest.approx(8.2)
     assert all(a.startswith("sites[1].") for a in fresh.outcome("sites[1]@mean").read)
     saved = {n: {"evetr": {"alb_id": alb}} for n, alb in ((1, 0.3), (7, 0.4))}
-    values = RunValues(document, saved, graph=GRAPH)
+    files = saved_facts(saved, None)
+    values = RunValues(document, files=files, graph=GRAPH)
     starts = [values.outcome(f"sites[{i}]{ALBEDO}@start").value for i in (0, 1)]
     assert starts == [0.3, 0.4]
     # A grid that is no whole number is not the grid before it.
     second["gridiv"] = document["sites"][1]["gridiv"] = 7.5
-    values = RunValues(document, saved, graph=GRAPH)
+    values = RunValues(document, files=files, graph=GRAPH)
     assert values.outcome(f"sites[1]{ALBEDO}@start").state == "blocked"
 
 
@@ -715,16 +726,16 @@ def test_sites_that_are_no_list_block():
 def test_a_continued_run_starts_from_the_saved_value_alone():
     document = _document(state={"alb_id": 0.2})
     saved = {1: {"evetr": {"alb_id": 0.4}}}
-    found = _outcome(document, f"{ALBEDO}@start", saved)
-    assert found == Outcome(
-        "value",
-        0.4,
-        read=(f"sites[0]{ALBEDO}@saved",),
-        passed=f"sites[0]{ALBEDO}@saved",
-    )
+    # Whoever reads the field gets it: it is not for each use to ask for it.
+    assert _outcome(document, ALBEDO, saved) == Outcome("value", 0.4)
+    place = f"sites[0]{ALBEDO}"
+    configured = f"{place}@configured"
+    for result, source in (("configured", place), ("start", configured)):
+        found = _outcome(document, f"{ALBEDO}@{result}", saved)
+        assert found == Outcome("value", 0.4, read=(source,), passed=source)
     for held in ({}, {2: saved[1]}, {1: {}}, {1: {"evetr": {"alb_id": None}}}):
         found = _outcome(document, f"{ALBEDO}@start", held)
-        assert found.blocked_by == (f"sites[0]{ALBEDO}@saved",)
+        assert found.blocked_by == (place,)
     document["sites"][0]["gridiv"] = "bad"
     found = _outcome(document, f"{ALBEDO}@start", saved)
     assert found.blocked_by == ("sites[0].gridiv",)

@@ -40,11 +40,14 @@ from supy.data_model.validation.pipeline.structure_checks import (
 from supy.data_model.validation.read_conditions import pattern_of
 from supy.data_model.validation.rule_binding import places_in_file
 from supy.data_model.validation.rule_check import check_config
+from supy.data_model.validation.saved_state import saved_facts, saved_values
 from supy.suews_sim import (
     _select_run_forcing,  # ruff: ignore[import-private-name]
 )
 
 _SAMPLE_FORCING = "Kc_2012_data_60.txt"
+#: The site of the sample, as a saved state names it.
+_GRID = 1
 
 
 @lru_cache(maxsize=1)
@@ -108,7 +111,7 @@ def facts_about(document: dict[str, Any], rules: Sequence[Any]) -> dict[str, Any
 
 
 def facts_for(example: dict[str, Any]) -> dict[str, Any]:
-    """Return the facts that an example of a rule gives about the forcing.
+    """Return the facts that an example of a rule gives about a file.
 
     A time stands in an example as a text, and the hours with sunshine as pairs of them.
     """
@@ -201,6 +204,7 @@ def judged_as(bounds: Sequence[Any], example: dict[str, Any]) -> str:
     skipped where it is not judged on any value that only the example is about. What the
     example says of the forcing goes before that of the sample. Where a validation does
     not come to the forcing, or to the rows of the run, it says nothing of them either.
+    With a saved value the run goes on from a state that has no other value.
     """
     document = sample_for(example)
     rules = tuple(bounds)
@@ -212,6 +216,9 @@ def judged_as(bounds: Sequence[Any], example: dict[str, Any]) -> str:
             for name, value in given_facts.items()
             if has_rows or name in RUN_TIMES or not name.startswith(f"{RUN}.")
         }
+    if saved := given_facts.keys() & saved_values():
+        facts |= saved_facts({}, None)
+        facts |= {name: {_GRID: given_facts[name]} for name in saved}
     report = check_config(document, rules=rules, files=facts)
     if any(found.rule for found in report.findings):
         return "fails"

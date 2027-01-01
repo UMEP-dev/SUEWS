@@ -2305,6 +2305,7 @@ def _run_phase_b_in_memory(
     applied_fix_paths_out: set[str] | None = None,
     held_paths: Sequence[str] = (),
     saved_states: Any = None,
+    saved_file: str | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments.
 
@@ -2344,6 +2345,7 @@ def _run_phase_b_in_memory(
             written_switch_paths=written_switch_paths,
             user_set_paths=user_set_paths,
             saved_states=saved_states,
+            saved_file=saved_file,
         )
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
@@ -2452,6 +2454,7 @@ def _run_phase_b_in_memory(
                     written_switch_paths=written_switch_paths,
                     user_set_paths=user_set_paths,
                     saved_states=saved_states,
+                    saved_file=saved_file,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
@@ -3207,6 +3210,9 @@ class ValidationEngine:
                 applied_fix_paths_out=applied_fix_paths,
                 held_paths=entry.held,
                 saved_states=_saved_states,
+                saved_file=(
+                    str(checkpoint) if isinstance(checkpoint, (str, Path)) else None
+                ),
             )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)

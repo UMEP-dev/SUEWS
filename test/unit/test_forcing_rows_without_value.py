@@ -7,6 +7,7 @@ from decimal import Decimal
 from importlib.resources import files
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,7 @@ from supy.util._io import (  # ruff: ignore[import-private-name]
     prepare_dataframe_forcing,
     read_forcing,
 )
+from supy.util._missing import as_floats  # ruff: ignore[import-private-name]
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -154,17 +156,32 @@ def test_flags_are_numbers(year: pd.DataFrame) -> None:
         pd.testing.assert_frame_equal(check_forcing(frame, fix=True), frame)
 
 
-def test_a_sparse_column_is_judged_like_a_dense_one(year: pd.DataFrame) -> None:
-    """It keeps its type and its precision, and is made dense to be repaired."""
-    frame = year.iloc[:3].assign(U=np.array([0.01, 1, 2], dtype="float32"))
-    sparse = frame.astype({"U": pd.SparseDtype("float32", np.nan)})
-    assert check_forcing(sparse) is None
-    pd.testing.assert_frame_equal(check_forcing(sparse, fix=True), sparse)
-    for wrong in (frame.assign(U=[0.0, 1, 2]), frame.assign(U=[-999.0, 99, 2])):
-        sparse = wrong.astype({"U": pd.SparseDtype(float, np.nan)})
-        assert check_forcing(sparse) == check_forcing(wrong)
-        fixed = check_forcing(sparse, fix=True)
-        assert fixed["U"].tolist() == check_forcing(wrong, fix=True)["U"].tolist()
+class _Label(pd.api.extensions.ExtensionDtype):
+    """A type of another library that says it is stored as whole numbers."""
+
+    name, type, kind = "label", str, "O"
+    numpy_dtype = np.dtype("int64")
+
+
+def test_only_the_types_named_count_as_numbers() -> None:
+    """A sparse column of integers can lose which of its rows are empty."""
+    sparse = pd.Series([0, 1, 2], name="rain", dtype=pd.SparseDtype("int8", 0))
+    with pytest.raises(TypeError, match=r"'rain' is of type 'Sparse\[int8"):
+        as_floats(sparse)
+    with pytest.raises(TypeError, match="'rain' is of type 'label'"):
+        as_floats(SimpleNamespace(name="rain", dtype=_Label()))
+
+
+def test_an_empty_row_of_a_sparse_column_is_not_taken_for_zero(
+    year: pd.DataFrame,
+) -> None:
+    """Made dense, the first row would be no rain."""
+    frame = year.iloc[:3].copy()
+    sparse = pd.SparseDtype("int8", np.nan)
+    frame["rain"] = pd.Series([np.nan, 1, 2], index=frame.index, dtype=sparse)
+    for fix in (False, True):
+        with pytest.raises(TypeError, match="'rain' is of type 'Sparse"):
+            check_forcing(frame, fix=fix)
 
 
 @pytest.mark.parametrize("name", ["Wuh", "wuh_grass"])

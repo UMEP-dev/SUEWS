@@ -13,12 +13,23 @@ SUEWS_MISSING = -999.0
 # genuine physical values such as Tair = -60 C or LAI = 0.
 SUEWS_MISSING_THRESHOLD = -900.0
 
-
-def as_dense(column: pd.Series) -> pd.Series:
-    """Return a sparse column with all its rows, any other as it is."""
-    if isinstance(column.dtype, pd.SparseDtype):
-        return column.sparse.to_dense()
-    return column
+#: The types of a column that count as numbers, if they hold booleans, integers or
+#: floats. Every other type is refused, also one that could be turned into numbers.
+_TYPES_OF_NUMBERS = (
+    np.dtype,
+    pd.ArrowDtype,
+    pd.BooleanDtype,
+    pd.Int8Dtype,
+    pd.Int16Dtype,
+    pd.Int32Dtype,
+    pd.Int64Dtype,
+    pd.UInt8Dtype,
+    pd.UInt16Dtype,
+    pd.UInt32Dtype,
+    pd.UInt64Dtype,
+    pd.Float32Dtype,
+    pd.Float64Dtype,
+)
 
 
 def as_floats(column: pd.Series) -> pd.Series:
@@ -34,18 +45,20 @@ def as_floats(column: pd.Series) -> pd.Series:
     Raises
     ------
     TypeError
-        If the column is not stored as whole numbers, floats or booleans: text, complex
-        or decimal numbers, or a column of type ``object``, whatever it holds.
+        If the column is not stored as whole numbers, floats or booleans, one for each
+        row: text, complex or decimal numbers, a sparse or dictionary-coded column, or
+        one of type ``object``, whatever it holds.
     """
-    dense = as_dense(column)
-    held = getattr(dense.dtype, "numpy_dtype", dense.dtype)
-    if not isinstance(held, np.dtype) or held.kind not in "biuf":
+    dtype = column.dtype
+    held = getattr(dtype, "numpy_dtype", dtype)
+    if not isinstance(dtype, _TYPES_OF_NUMBERS) or held.kind not in "biuf":
         raise TypeError(
-            f"forcing column '{column.name}' is of type '{column.dtype}'. Store it as "
-            "whole numbers or floats, for example with pandas.to_numeric"
+            f"forcing column '{column.name}' is of type '{dtype}'. Store it as a plain "
+            "column of whole numbers or floats"
         )
-    kind = held if held.kind == "f" else float
-    numbers = dense.to_numpy(dtype=kind, na_value=np.nan)
+    numbers = column.to_numpy(
+        dtype=held if held.kind == "f" else float, na_value=np.nan
+    )
     return pd.Series(numbers, index=column.index, name=column.name)
 
 

@@ -403,12 +403,10 @@ def _clipped(column: pd.Series, rules: dict) -> pd.Series:
     """
     from .util._missing import (  # ruff: ignore[import-outside-top-level]
         SUEWS_MISSING,
-        as_dense,
         as_floats,
         without_value,
     )
 
-    column = as_dense(column)
     limits = rules[column.name.lower()]["param"]
     is_wuh = _is_water_use(column.name)
     held = as_floats(column).to_numpy()

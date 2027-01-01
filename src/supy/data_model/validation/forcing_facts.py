@@ -164,7 +164,8 @@ def lines_of_rows(
             table = _read_forcing_table(path.resolve())
         # Not as text: a comment can be in another encoding than that of the numbers.
         lines = path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()
-    except OSError:
+    except (OSError, ValueError):
+        # Gone, or no longer a table: the fault found before must still be told.
         return None
     times = FORCING_REGISTRY.baseline_datetime_columns
     is_time = [name in times for name in _names(table)]

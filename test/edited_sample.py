@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+import numpy as np
 import yaml
 
 from supy._load import (  # ruff: ignore[import-private-name]
@@ -24,10 +25,12 @@ from supy.data_model.validation.forcing_facts import (
     RUN,
     RUN_TIMES,
     TIMES,
+    Hours,
     facts_called,
     forcing_facts,
     run_facts,
     run_times,
+    sunshine_facts,
 )
 from supy.data_model.validation.pipeline.structure_checks import (
     _control_tstep,  # ruff: ignore[import-private-name]
@@ -55,7 +58,8 @@ def sample_facts() -> dict[str, Any]:
     """Return the facts about the forcing file of the sample. Do not change them."""
     path = files("supy") / "sample_data" / _SAMPLE_FORCING
     rows = load_SUEWS_Forcing_met_df_yaml(str(path))
-    return forcing_facts(rows, _read_forcing_table(path), path, path.name)
+    table = _read_forcing_table(path)
+    return forcing_facts(rows, table, path, path.name) | sunshine_facts(rows)
 
 
 @lru_cache(maxsize=4)
@@ -106,13 +110,16 @@ def facts_about(document: dict[str, Any], rules: Sequence[Any]) -> dict[str, Any
 def facts_for(example: dict[str, Any]) -> dict[str, Any]:
     """Return the facts that an example of a rule gives about the forcing.
 
-    A time stands in an example as a text.
+    A time stands in an example as a text, and the hours with sunshine as pairs of them.
     """
     given = {}
     for name, value in example.items():
         facts = facts_called(name)
         is_time = facts and name.rpartition(".")[2] in TIMES
         given |= dict.fromkeys(facts, read_bound(value, name) if is_time else value)
+    if (when := "forcing.sunshine.when") in given:
+        begin, end = np.array(given[when], dtype="datetime64[s]").T
+        given |= {when: Hours(begin, end), "forcing.sunshine.hours": len(begin)}
     return given
 
 

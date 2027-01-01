@@ -24,11 +24,13 @@ from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
 from ..core.read_when import NON_WATER_SURFACES
 from ..core.rule import Choice, Comparison, Given, RuleError, in_list
 from ..core.rule_file import read_rules
+from ..core.value_use import STEP, TIME
 from .forcing_facts import (
     FORCING_FILE,
     IN_TURN,
     NO_NUMBERS,
     OBSERVATIONS,
+    RUN,
     TIMES,
     WITH_LIMITS,
     fact_names,
@@ -77,7 +79,7 @@ class BoundRule:
     ``reads`` holds those of the condition, ``applies`` those of ``when``. For an entry
     of a list, such as ``a[i + 1]``, it is the address of the list. ``asked`` holds the
     places of which the rule asks whether the file gives them, and ``shows`` the facts
-    about another file that only the message names.
+    about another file, or calculated values, that only the message names.
 
     A rule on ``each of`` several values, or for each surface, is bound once for each.
     ``rule`` is then the rule on that one alone.
@@ -98,13 +100,16 @@ class BoundRule:
 
     @property
     def facts(self) -> frozenset[str]:
-        """The facts about a file, or about the run, that the rule or its message names."""
+        """The facts about a file, or about the run, that the rule or its message needs.
+
+        A calculated value needs those that it is worked out from.
+        """
         named = (*self.reads.values(), *self.applies.values(), *self.shows.values())
-        return fact_names() & {address[1:] for address in named}
+        return frozenset(fact for address in named for fact in _facts_behind(address))
 
     @property
     def is_about(self) -> frozenset[str]:
-        """What the rule names facts about: ``forcing``, the file as written, or ``run``."""
+        """What the rule needs facts about: ``forcing``, the file as written, or ``run``."""
         return frozenset(fact.partition(".")[0] for fact in self.facts)
 
     @property
@@ -121,6 +126,16 @@ class BoundRule:
         facts = {a.split(".")[1] for a in self.reads.values() if a[1:] in fact_names()}
         columns = facts & {*WITH_LIMITS, *OBSERVATIONS}
         return columns.pop() if len(columns) == 1 else None
+
+
+@cache
+def _facts_behind(address: str) -> frozenset[str]:
+    """Return the facts about a file that the value at *address* is made from."""
+    if address[1:] in fact_names():
+        return frozenset({address[1:]})
+    use = compile_activation_graph().uses.get(address)
+    reads = use.reads if use else ()
+    return frozenset(fact for read in reads for fact in _facts_behind(read.address))
 
 
 def _path(name: str) -> str:
@@ -264,8 +279,9 @@ def _unit(address: str) -> str | None:
 
 def _is_time(address: str) -> bool:
     """Return whether there is a time at an address."""
-    is_fact = address[1:] in fact_names()
-    return address in PERIOD or (is_fact and address.rpartition(".")[2] in TIMES)
+    if address[1:] in fact_names():
+        return address.rpartition(".")[2] in TIMES
+    return address in PERIOD or ("@" in address and _unit(address) == TIME)
 
 
 def _check_units(condition: Condition, reads: Mapping[str, str]) -> None:
@@ -428,17 +444,26 @@ def _bound_once(rule: Rule) -> BoundRule:
             if "@" in address:
                 raise RuleError(f"judged_where is for given values, not for {name!r}")
     shows = {name: _single(name, name) for name in rule.shows}
+    if given := [name for name, address in shows.items() if "@" not in address]:
+        raise RuleError(
+            f"the message shows {given[0]!r}, which the condition does not name"
+        )
     bound = BoundRule(rule, reads, applies, _asked(rule), shows)
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):
         raise RuleError("it speaks of all sites together and of one site")
+    for name, address in {**reads, **applies, **shows}.items():
+        if "@" in address and _unit(address) == STEP:
+            raise RuleError(f"{name!r} is only a step of a calculation")
     for name, address in {**reads, **applies}.items():
         if address[1:] in fact_names() and name.rpartition(".")[2] in NO_NUMBERS:
             raise RuleError(f"{name!r} is no number to compare")
     if len(bound.is_about) > 1:
         raise RuleError("it speaks of the file as written and of the rows of the run")
-    if bound.is_on_a_file and rule.gives != "cannot run":
-        raise RuleError("a rule on a file can only give 'cannot run' so far")
+    if RUN in bound.is_about and rule.gives != "cannot run":
+        raise RuleError(
+            "a rule on the rows of the run can only give 'cannot run' so far"
+        )
     return bound
 
 

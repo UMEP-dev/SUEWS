@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 104
+Every finding in a validation report carries one of the 105
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -374,6 +374,13 @@ Run, forcing and output codes
       *Reported by:* :ref:`Observed longwave radiation forcing <validation-rule-net-radiation-observed-ldown-sample-forcing>`
 
       *Related settings:* :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`
+
+   forcing.sunshine_at_night
+      A forcing file has sunshine in an hour that is night at the site: the mean ``kdown`` of the hour is above 10 W m-2, and the centre of the sun stays more than 0.833 degrees below the horizon for all of it, so between sunset and sunrise. The hours are those of the clock of the file, or its rows if these are longer. Given only with SUEWS_VALIDATOR=graph.
+
+      *Reported by:* :ref:`Forcing files readable and valid <validation-rule-forcing-data>`
+
+      *Related settings:* :input:option:`model.control.forcing.timestamp_reference <forcingcontrol.timestamp_reference>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`
 
    forcing.timestep_mismatch
       Forcing data cadence does not match the configured model timestep.

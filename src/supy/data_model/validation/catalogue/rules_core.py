@@ -1219,7 +1219,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``model.control.forcing`` must exist, load, and pass the forcing "
             "checks for the selected physics, and the forcing must cover the run "
             "from ``model.control.start_time`` to ``model.control.end_time``. "
-            "Failures are blocking errors. A null file entry means forcing is "
+            "Failures are blocking errors. With ``SUEWS_VALIDATOR=graph`` a file is "
+            "also held against the sun: sunshine in it while it is night at a site is "
+            "a warning. A null file entry means forcing is "
             "supplied at run time; it is reported as a warning and the check is "
             "deferred (recorded as ``blocked`` with reason ``deferred_input``)."
         ),
@@ -1240,6 +1242,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         codes=(
             "forcing.invalid",
             "forcing.runtime_warning",
+            "forcing.sunshine_at_night",
             "forcing.timestep_mismatch",
         ),
     ),

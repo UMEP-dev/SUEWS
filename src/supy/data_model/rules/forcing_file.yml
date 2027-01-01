@@ -46,3 +46,39 @@
   - forcing.driver.rows_missing: 0
   fails:
   - {forcing.driver.rows_missing: 1, forcing.driver.line_missing: 30}
+
+# An hour has sunshine if its mean kdown is above 10 W m-2 (validation/forcing_facts.py).
+# The hours are those of the clock, or the rows of the file if these are an hour or longer.
+# It falls at night if it lies wholly between sunset and sunrise, when the centre of the
+# sun is more than 0.833 degrees below the horizon (validation/rules/forcing_kernels.py).
+# That is all the leeway there is.
+- name: sunshine_while_the_sun_is_up
+  condition: sunshine_at_night.hours == 0
+  message: >-
+    In {forcing.file.name}, {sunshine_at_night.hours} of {forcing.sunshine.hours} hours
+    with sunshine (kdown above 10 W m-2) fall at night at this site. The first of them
+    ends at {sunshine_at_night.first}. If they are few, look for wrong values in these
+    rows. Rows interpolated from hourly to finer steps can also have a few next to
+    sunrise or sunset. If they are many, check the clock of the file, which has to keep
+    the same time all year, timestamp_reference, which names that clock, and lat, lng
+    and, unless the file is in UTC, timezone of the site.
+  gives: doubt
+  source: >-
+    Measured on the hourly observations of the 20 urban flux towers of Urban-PLUMBER (data
+    paper Lipson et al. 2022, doi:10.5194/essd-14-5157-2022, of which only the dataset was
+    used). With the right clock 19 of them have no such hour. The other has 11, which look
+    like a fault of the data. With a clock that is one hour off each has at least 9
+  passes:
+  - forcing.sunshine.when: [["2012-06-01 12:00", "2012-06-01 13:00"]]
+  - forcing.sunshine.when: [["2012-12-01 12:00", "2012-12-01 13:00"]]
+    timezone: 8
+    model.control.forcing.timestamp_reference: utc
+  fails:
+  - forcing.sunshine.when:
+    - ["2012-06-01 12:00", "2012-06-01 13:00"]
+    - ["2012-06-01 23:00", "2012-06-02 00:00"]
+  - forcing.sunshine.when: [["2012-12-01 12:00", "2012-12-01 13:00"]]
+    timezone: 8
+  - {lng: 120}
+  skips:
+  - {lng: null}

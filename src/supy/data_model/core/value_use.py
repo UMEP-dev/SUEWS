@@ -27,6 +27,9 @@ Addresses
 ``.envelope@written``
     What the file gives there, without a default, whether or not the run uses it. It
     is not held against its field, so a wrong value does not stand in the way.
+``@forcing.sunshine.when``
+    A fact about the forcing file (``validation.forcing_facts``), which every class can
+    name. There is none where a configuration is judged without the file.
 ``sites.*.gridiv``
     The value in every block of a list that the class itself is not in. A calculation
     gets a list with one entry for each block, None where the run needs no value there,
@@ -42,12 +45,16 @@ from typing import Any, Literal
 
 from .read_when import always
 
-__all__ = ["SAVED", "WRITTEN", "Each", "ValueUse", "counts_of"]
+__all__ = ["SAVED", "STEP", "TIME", "WRITTEN", "Each", "ValueUse", "counts_of"]
 
 #: The result name of a value held by the saved state.
 SAVED = "saved"
 #: The result name of what the file gives, whether or not the run uses it.
 WRITTEN = "written"
+#: Stands for the unit of a result that is a time and no number.
+TIME = "time"
+#: Stands for the unit of a result that other calculations read, and that no rule can name.
+STEP = "step"
 
 
 @dataclass(frozen=True)
@@ -78,10 +85,10 @@ class ValueUse:
         The calculation, as ``module:function`` in ``validation.rules``. It gets
         numbers, a list as a tuple with None for a gap, a switch as True or False, and
         an option as its code. A text comes as it is, and a block as the names of what
-        is given in it, so an empty one as an empty tuple. It returns a number, or None
-        where there is no such value. One that raises an arithmetic or value error, or
-        returns no finite number, blocks its own result. Without a calculation the
-        single input is passed on, which cannot be a list.
+        is given in it, so an empty one as an empty tuple. It returns a number, a time
+        or a step if that is its unit, or None where there is no such value. One that raises an
+        arithmetic or value error, or returns no finite number, blocks its own result.
+        Without a calculation the single input is passed on, which cannot be a list.
     select : {"given", "continued"}, optional
         Read one of two inputs. ``given`` reads the field ``given`` where the
         configuration has a value for it, else ``fallback``. ``continued`` reads
@@ -95,7 +102,8 @@ class ValueUse:
         Where the model does this, as ``path:symbol``.
     unit : str, optional
         Unit of the result, written as the ``unit`` of a field. A rule can compare
-        the result with another value only where it is declared.
+        the result with another value only where it is declared. :data:`TIME` for a time,
+        and :data:`STEP` for what only other calculations read.
     """
 
     gives: str

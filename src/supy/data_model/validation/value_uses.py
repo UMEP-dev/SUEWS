@@ -29,7 +29,7 @@ from ..core.profile import HourlyProfile, TenMinuteProfile
 from ..core.provenance import _same_physical_value
 from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
-from ..core.value_use import SAVED, WRITTEN, Each, ValueUse
+from ..core.value_use import SAVED, STEP, TIME, WRITTEN, Each, ValueUse
 from .forcing_facts import FORCING_FILE, PLACES_OF_FACTS, fact_names
 from .read_conditions import (
     ALWAYS,
@@ -155,7 +155,7 @@ def _filled_in(raw: Any, names: Mapping[str, str]) -> Any:
 
 
 def _absolute(address: str, owner: str) -> str:
-    if address[:1] not in {".", "@"}:
+    if address[:1] not in {".", "@"} or address[1:] in fact_names():
         return address
     return owner + address if owner else address.removeprefix(".")
 
@@ -301,6 +301,8 @@ def _check_read(
         known = path in graph.nodes and path.count("*") == 1 and saved_field(path)
     elif result == WRITTEN:
         known = path in graph.nodes
+    elif result in fact_names():
+        known = use.calculate is not None
     else:
         known = read.address in (uses if result else graph.nodes)
     if not known:
@@ -1063,9 +1065,11 @@ class RunValues:
         try:
             value = use.calculate(**arguments)
         except (ArithmeticError, ValueError):  # Such as a logarithm of zero.
-            value = float("nan")
+            return Outcome("blocked", blocked_by=(address,))
         if value is None:
             return Outcome("off")
+        if use.declared.unit in {STEP, TIME}:
+            return Outcome("value", value)
         if not is_finite_real_number(value):
             return Outcome("blocked", blocked_by=(address,))
         return Outcome("value", float(value))

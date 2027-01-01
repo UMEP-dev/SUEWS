@@ -127,6 +127,13 @@ _CODES: dict[str, str] = {
     "forcing.runtime_warning": (
         "Forcing check deferred or issued a non-blocking runtime warning."
     ),
+    "forcing.sunshine_at_night": (
+        "A forcing file has sunshine in an hour that is night at the site: the mean "
+        "``kdown`` of the hour is above 10 W m-2, and the centre of the sun stays more "
+        "than 0.833 degrees below the horizon for all of it, so between sunset and "
+        "sunrise. The hours are those of the clock of the file, or its rows if these "
+        "are longer. Given only with SUEWS_VALIDATOR=graph."
+    ),
     "forcing.timestep_mismatch": (
         "Forcing data cadence does not match the configured model timestep."
     ),

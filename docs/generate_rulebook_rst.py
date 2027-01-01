@@ -1059,6 +1059,12 @@ _EXPLICIT_RELATED_PATHS: dict[str, tuple[str, ...]] = {
     "forcing.height_unusual": ("sites.*.properties.z",),
     "forcing.invalid": _FORCING_AND_PERIOD,
     "forcing.runtime_warning": _FORCING_AND_PERIOD,
+    "forcing.sunshine_at_night": (
+        "model.control.forcing.timestamp_reference",
+        "sites.*.properties.lat",
+        "sites.*.properties.lng",
+        "sites.*.properties.timezone",
+    ),
     "field.unused_value": (
         "model.physics.stebbs",
         "sites.*.properties.anthropogenic_emissions.co2",
@@ -1101,13 +1107,17 @@ def _related_settings(
     *,
     max_items: int = 3,
 ) -> list[str]:
-    """Return up to *max_items* focused 4.8 config links for a problem code."""
+    """Return the focused 4.8 config links for a problem code.
+
+    They are the chosen ones, or up to *max_items* of those that its rules read.
+    """
     if code.startswith(("runtime.", "validator.", "document.")):
         return []
     seen: dict[tuple[str, str], str] = {}
     candidate_paths: Iterable[str]
     if code in _EXPLICIT_RELATED_PATHS:
         candidate_paths = _EXPLICIT_RELATED_PATHS[code]
+        max_items = len(candidate_paths)
     else:
         gathered: list[str] = []
         for rid in reporting_rules:

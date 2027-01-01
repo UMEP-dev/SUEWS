@@ -13,13 +13,16 @@ file that was read has facts: one with a gap in its times, or without a needed c
 refused before. A line is that of the file as written, with the header, comments, empty
 lines and rows that were left out as repeated. It is left out where the lines cannot be
 counted.
+
+What depends on a site too is worked out in the graph, from the hours with sunshine that
+:func:`sunshine_facts` finds in the file.
 """
 
 from __future__ import annotations
 
 import codecs
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -46,10 +49,12 @@ __all__ = [
     "RUN_TIMES",
     "TIMES",
     "WITH_LIMITS",
+    "Hours",
     "fact_names",
     "forcing_facts",
     "run_facts",
     "run_times",
+    "sunshine_facts",
 ]
 
 #: The first part of the name of each fact about the file as it is written.
@@ -68,6 +73,9 @@ WITH_LIMITS = tuple(
 DRIVERS = FORCING_REGISTRY.baseline_driver_columns
 #: The columns that an option of the model can ask for.
 OBSERVATIONS = tuple(FORCING_REGISTRY.asked_for)
+#: The sun shines in an hour with a mean ``kdown`` above this, in W m-2. Twilight and the
+#: errors of an instrument at night stay below it.
+SUNSHINE = 10.0
 
 _OF_FILE = ("name",)
 _OF_TIME = ("first", "last", "interval")
@@ -87,6 +95,7 @@ _OF_LIMITS = (
     "rows_not_finite",
     "line_not_finite",
 )
+_OF_SUNSHINE = ("hours", "when")
 _OF_RUN_TIME = ("first", "last", "first_needed", "last_needed", "rows")
 #: What :func:`run_times` gives, which is known before the rows of the run are.
 RUN_TIMES = frozenset(f"{RUN}.time.{fact}" for fact in _OF_RUN_TIME if fact != "rows")
@@ -98,7 +107,7 @@ _OF_OBSERVATION = (
     "where_values",
 )
 #: The facts that a message can name but a condition cannot compare.
-NO_NUMBERS = frozenset({"name", "limits", "where_values"})
+NO_NUMBERS = frozenset({"name", "limits", "when", "where_values"})
 #: The facts that can only be held against another time.
 TIMES = frozenset({
     "first",
@@ -125,10 +134,17 @@ _WATER_USE = "wuh"
 _SOIL_MOISTURE = "sm"
 
 
+class Hours(NamedTuple):
+    """When each of some hours begins and ends, by the clock of the forcing file."""
+
+    begin: np.ndarray
+    end: np.ndarray
+
+
 @cache
 def fact_names() -> frozenset[str]:
     """Return the name of every fact that there can be."""
-    parts = {"file": _OF_FILE, "time": _OF_TIME}
+    parts = {"file": _OF_FILE, "time": _OF_TIME, "sunshine": _OF_SUNSHINE}
     columns = (variable.name for variable in FORCING_REGISTRY.variables)
     parts |= dict.fromkeys(columns, _OF_COLUMN)
     parts |= dict.fromkeys(WITH_LIMITS, _OF_COLUMN + _OF_LIMITS)
@@ -206,6 +222,40 @@ def forcing_facts(
         if lines is not None:
             facts[name] = int(lines[row])
     return facts
+
+
+def sunshine_facts(df_forcing: pd.DataFrame) -> dict[str, Any]:
+    """Return how many hours of one file have sunshine, and when they are.
+
+    Rows shorter than an hour are averaged to the hours of the clock, as some files have
+    the mean of an hour in each of its rows. A row of an hour or longer counts as it is,
+    as one, also where it does not begin on the hour: it cannot be split. A row without
+    a value does not count. The time of a row is the end of its interval, and a row
+    shorter than an hour counts for the hour in which it ends.
+
+    *df_forcing* has the rows as :func:`forcing_facts` takes them. Only a calculation of
+    the graph can read ``forcing.sunshine.when``, which is :class:`Hours`.
+    """
+    has_value = valid_rows(df_forcing["kdown"])
+    kdown = df_forcing["kdown"].to_numpy(dtype=float)[has_value]
+    times = df_forcing.index.tz_localize(None).to_numpy("datetime64[s]")
+    interval = times[1] - times[0]
+    end = times[has_value]
+    begin = end - interval
+    hour = np.timedelta64(1, "h")
+    if interval < hour:
+        last_full = (end - np.timedelta64(1, "s")).astype("datetime64[h]")
+        full, of_hour = np.unique(last_full, return_inverse=True)
+        kdown = np.bincount(of_hour, weights=kdown) / np.bincount(of_hour)
+        # Adding up can leave a mean of exactly 10 a little above it.
+        kdown = np.round(kdown, 11)
+        begin = full.astype("datetime64[s]")
+        end = (full + hour).astype("datetime64[s]")
+    shines = kdown > SUNSHINE
+    return {
+        f"{FORCING}.sunshine.hours": int(shines.sum()),
+        f"{FORCING}.sunshine.when": Hours(begin[shines], end[shines]),
+    }
 
 
 def _time(time: pd.Timestamp) -> pd.Timestamp:

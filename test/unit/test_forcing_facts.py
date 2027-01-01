@@ -279,12 +279,13 @@ def test_what_the_rules_ask():
                 "run.observation.rows_missing <= 0"
             ),
         }.items()
-    }
+    } | {"sunshine_while_the_sun_is_up": ("sunshine_at_night.hours == 0", "doubt")}
     each = [bound.rule.name for bound in _on_a_file()]
     assert each.count("forcing_value_is_finite") == len(WITH_LIMITS)
     assert each.count("forcing_value_within_limits") == len(WITH_LIMITS)
     assert each.count("forcing_driver_in_every_row") == len(DRIVERS)
-    assert all(bound.is_for_all_sites for bound in _on_a_file())
+    of_a_site = [b.rule.name for b in _on_a_file() if not b.is_for_all_sites]
+    assert of_a_site == ["sunshine_while_the_sun_is_up"]
 
 
 def _outside() -> list[Any]:
@@ -536,10 +537,11 @@ def test_an_example_is_skipped_where_its_own_column_is_not_judged():
     assert judged_as(others, {"forcing.column.rows_outside": 1}) == "fails"
 
 
-def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
-    """What a rule finds in a file stops the run, so a doubt would do so too."""
+def test_a_rule_on_the_rows_of_the_run_cannot_give_a_doubt_yet():
+    """What it finds stops the run, so a doubt would do so too."""
     with pytest.raises(RuleError, match="can only give 'cannot run'"):
-        bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
+        bind_rules([_rule(condition="run.time.rows >= 600", gives="doubt")])
+    assert bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
 
 
 def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):

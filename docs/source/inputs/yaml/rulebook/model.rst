@@ -211,13 +211,14 @@ When forcing checks are enabled, each forcing file named in
 ``model.control.forcing`` must exist, load, and pass the forcing checks for the
 selected physics, and the forcing must cover the run from
 ``model.control.start_time`` to ``model.control.end_time``. Failures are
-blocking errors. A null file entry means forcing is supplied at run time; it is
-reported as a warning and the check is deferred (recorded as ``blocked`` with
-reason ``deferred_input``).
+blocking errors. With ``SUEWS_VALIDATOR=graph`` a file is also held against the
+sun: sunshine in it while it is night at a site is a warning. A null file entry
+means forcing is supplied at run time; it is reported as a warning and the
+check is deferred (recorded as ``blocked`` with reason ``deferred_input``).
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.invalid`, :term:`forcing.runtime_warning`, :term:`forcing.timestep_mismatch`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.invalid`, :term:`forcing.runtime_warning`, :term:`forcing.sunshine_at_night`, :term:`forcing.timestep_mismatch`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings), :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 

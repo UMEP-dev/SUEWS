@@ -46,7 +46,7 @@ from ..core.resolution import (
     enrich_provenance_with_model_defaults,
     resolve_config_parameters,
 )
-from ..core.field_errors import InvalidFieldValue
+from ..core.field_errors import InvalidFieldValue, RuleFinding
 from ..core._entry import EntryClash, check_entry_label, scan_entry_clashes as find_spelling_clashes
 from ..core.field_names import spellings_of
 from ..core.physics_families import (
@@ -1688,13 +1688,15 @@ def _phase_a_forcing_check(
     forcing: str,
     forcing_snapshot: Any,
     physics_known: bool = True,
-) -> tuple[bool, bool, bool, list[str], list[str]]:
+    facts_out: list[dict[str, Any]] | None = None,
+) -> tuple[bool, bool, bool, list[str], list[str | Issue]]:
     """Run Phase A's forcing check: ``(ran, deferred, blocked, errors, warnings)``.
 
     It reads the forcing entry from the user's own data, so it runs even when
     a structural check has stopped Phase A early.  When the physics block
     could not be normalised (*physics_known* false), the file itself is still
     checked but the column requirements of the physics options are not.
+    *facts_out* gets the facts about each file, for :func:`_doubt_forcing_again`.
     """
     forcing_ran = forcing == "on" and source_path is not None
     if not forcing_ran:
@@ -1704,14 +1706,19 @@ def _phase_a_forcing_check(
         model = working.get("model")
         if isinstance(model, dict):
             physics_config = model.get("physics")
+    doubts: list[RuleFinding] = []
     forcing_errors, forcing_paths = phase_a.validate_forcing_data(
         str(source_path),
         physics=physics_config,
         _preloaded_user_data=forcing_snapshot,
         document=working if physics_known else None,
+        doubts_out=doubts,
+        facts_out=facts_out,
     )
     forcing_deferred = False
-    forcing_warnings: list[str] = []
+    forcing_warnings: list[str | Issue] = [
+        _forcing_doubt(finding, working) for finding in doubts
+    ]
     if phase_a.forcing_file_is_runtime(working):
         forcing_deferred = True
         forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
@@ -1725,6 +1732,63 @@ def _phase_a_forcing_check(
         list(forcing_errors),
         forcing_warnings,
     )
+
+
+def _forcing_doubt(finding: RuleFinding, document: Mapping[str, Any]) -> Issue:
+    """Return the warning for what a rule doubts about a forcing file at a site."""
+    from .rules.site_kernels import (  # ruff: ignore[import-outside-top-level]
+        effective_site_gridiv,
+    )
+
+    index = finding.site_index
+    return Issue(
+        phase="A",
+        severity=SEVERITY_WARNING,
+        code=finding.code,
+        message=finding.message,
+        yaml_path=finding.path,
+        site_index=index,
+        site_gridid=(
+            None if index is None else effective_site_gridiv(document["sites"][index])
+        ),
+        category="FORCING",
+        verdict="notice",
+        rule_id=finding.rule_id,
+    )
+
+
+def _doubt_forcing_again(
+    phase_a_report: PhaseReport,
+    document: Mapping[str, Any],
+    files: Sequence[Mapping[str, Any]],
+) -> None:
+    """Judge the doubts about the forcing again, on a *document* with corrections.
+
+    Phase B judges its own rules again after a correction. Here the time zone of a site
+    may have been corrected. *files* has the facts about each file, which stay the same.
+    """
+    from .deciding_rules import (  # ruff: ignore[import-outside-top-level]
+        decide_on_forcing,
+    )
+
+    doubts: list[RuleFinding] = []
+    for facts in files:
+        decide_on_forcing([], document, facts, doubts_out=doubts)
+    # Of files that were read, all warnings are doubts.
+    kept = [
+        issue
+        for issue in phase_a_report.issues
+        if (issue.rule_id, issue.severity) != ("forcing_data", SEVERITY_WARNING)
+    ]
+    phase_a_report.issues = [
+        *kept,
+        *(_forcing_doubt(finding, document) for finding in doubts),
+    ]
+    count = sum(i.rule_id == "forcing_data" for i in phase_a_report.issues)
+    for record in phase_a_report.rule_evaluations:
+        if record["rule_id"] == "forcing_data":
+            record["issue_count"] = count
+            record["verdict"] = "notice" if count else None
 
 
 def _early_phase_a_forcing(
@@ -2001,12 +2065,14 @@ def _run_phase_a_in_memory(
                 ),
             )
 
+    forcing_facts: list[dict[str, Any]] = []
     forcing_ran, forcing_deferred, forcing_blocked, forcing_errors, forcing_warnings = (
         _phase_a_forcing_check(
             working,
             source_path=source_path,
             forcing=forcing,
             forcing_snapshot=forcing_snapshot,
+            facts_out=forcing_facts,
         )
     )
 
@@ -2087,6 +2153,7 @@ def _run_phase_a_in_memory(
             dimension_errors=dimension_errors,
             missing_physics=[item for item in missing_params if item[2]],
             extra_params=extra_params,
+            forcing_facts=forcing_facts,
         )
     return (
         working,
@@ -3152,6 +3219,8 @@ class ValidationEngine:
                 )
             ):
                 working_data = phase_b_out
+                if applied_fix_paths and (files := findings.get("forcing_facts")):
+                    _doubt_forcing_again(phase_a_report, working_data, files)
                 if want_document and not has_errors and not clashes:
                     document = render(
                         _render_science_document,

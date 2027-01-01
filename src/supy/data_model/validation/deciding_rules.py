@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from hashlib import sha256
+from itertools import takewhile
 import os
 import re
 import threading
@@ -139,6 +140,10 @@ _RUN_PERIOD = Beside(
 )
 
 STANDS_BESIDE: Mapping[str, Beside] = {
+    # No function says this. The finding goes with those on the forcing file.
+    "sunshine_while_the_sun_is_up": Beside(
+        "forcing_data", r"(?!)", "forcing.sunshine_at_night"
+    ),
     "forcing_starts_with_the_run": _RUN_PERIOD,
     "forcing_ends_with_the_run": _RUN_PERIOD,
     "observation_in_every_row_of_the_run": Beside(
@@ -1032,9 +1037,15 @@ def _report_on(subject: SUEWSConfig | Mapping[str, Any]) -> Report:
 
 
 def decide_on_forcing(
-    said: Sequence[str], document: Mapping[str, Any], facts: Mapping[str, Any]
+    said: Sequence[str],
+    document: Mapping[str, Any],
+    facts: Mapping[str, Any],
+    *,
+    doubts_out: list[RuleFinding] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Return what the rules find in the forcing, and what of *said* still counts.
+
+    What is found stops the run. A doubt does not, and is added to *doubts_out*.
 
     *said* are the texts of a function about one file, or about the rows of the run. The
     rules are judged on the *facts* about the same, with the *document* beside them. A
@@ -1068,10 +1079,32 @@ def decide_on_forcing(
             for words, column in settled
         )
 
+    found = [finding for finding in report.findings if finding.rule]
+    if doubts_out is not None:
+        doubts_out += [_doubt(one, document) for one in found if one.gives == "doubt"]
     return (
-        [found.message for found in report.findings if found.rule],
+        [one.message for one in found if one.gives == "cannot run"],
         [text for text in said if not is_settled(text)],
     )
+
+
+def _doubt(finding: Finding, document: Mapping[str, Any]) -> RuleFinding:
+    """Return a doubt about the forcing with its site, which the message names.
+
+    It is placed at what the values of the site have in common, as any may be wrong.
+    """
+    from ..core.site import Site  # ruff: ignore[import-outside-top-level]
+    from .rules.typed_view import read_scalar  # ruff: ignore[import-outside-top-level]
+
+    beside, message = STANDS_BESIDE[finding.rule], finding.message
+    steps = [p.split(".") for p in finding.paths if site_of(p) is not None]
+    common = takewhile(lambda step: len(set(step)) == 1, zip(*steps, strict=False))
+    path = ".".join(step[0] for step in common) or finding.paths[0]
+    if (index := site_of(path)) is not None:
+        unnamed = Site.model_fields["name"].default
+        name = read_scalar(document["sites"][index], "name", unnamed)
+        message = f"Site '{name}': {message}"
+    return RuleFinding(beside.rule, message, beside.code, path, index)
 
 
 def refused_values(

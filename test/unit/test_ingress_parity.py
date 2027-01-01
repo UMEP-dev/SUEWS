@@ -5,7 +5,7 @@ refuses a value that does not fit its YAML tag, a document that unfolds without 
 a value that no rule can read. The commands report this as a fault of the file.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from importlib import resources
 import json
 import os
@@ -154,7 +154,7 @@ ONLY_LIBYAML_READS = [
     "---\na: b\n...\n\ufeff",
     "%YAML 1.1#\n---\na: 1",
     "# b\n%YAML 1.1#\n---\na: 1",
-    "# b\r%YAML 1.1#\r---\ra: 1",
+    *(f"# b{end}%YAML 1.1#{end}---{end}a: 1" for end in "\r\x85\u2028\u2029"),
     "a: |#\n  text\n",
     "a: >-#\n  text\n",
 ]
@@ -192,6 +192,15 @@ def test_a_file_that_is_not_utf_8_is_a_fault_of_the_yaml(tmp_path):
         load_user_yaml(file)
     assert "can't decode byte 0xe9" in str(refused.value)
     assert f'in "{path}", line ' in str(refused.value)
+
+
+def test_a_comment_does_not_change_a_value(monkeypatch):
+    """The '?' chooses the scanner; both use the same constructors."""
+    timestamp = "tag:yaml.org,2002:timestamp"
+    constructors = yaml.SafeLoader.yaml_constructors
+    monkeypatch.setitem(constructors, timestamp, lambda loader, node: node.value)
+    for text in ("a: 2020-01-01", "a: 2020-01-01  # why?"):
+        assert load_user_yaml(text) == {"a": date(2020, 1, 1)}
 
 
 @pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")

@@ -765,7 +765,7 @@ if yaml.__with_libyaml__:
     _Composer = yaml.composer.Composer
 
     class _LibyamlLoader(yaml.cyaml.CParser, yaml.SafeLoader):
-        """Scan with libyaml. All else is as in SafeLoader, also what is added to it."""
+        """Scan with libyaml, and do all else as SafeLoader does."""
 
         def __init__(self, stream):
             yaml.cyaml.CParser.__init__(self, stream)
@@ -780,6 +780,9 @@ if yaml.__with_libyaml__:
 
     class _FastUserLoader(_UserNodes, _LibyamlLoader):
         """Read what both scanners read alike, several times as fast."""
+
+        # One table, so a value does not depend on the scanner that read it.
+        yaml_constructors = _UserLoader.yaml_constructors
 
 
 def _check_tag_edge(loader, node, mapping_key):
@@ -898,7 +901,7 @@ class _ReadStream:
         try:
             while not self._pieces or self._pieces[-1]:
                 self._pieces.append(stream.read(4096))
-        except ValueError as exc:
+        except Exception as exc:  # raised again in ``read``, at its place
             self.fault = exc
         self._next = iter(self._pieces)
 
@@ -909,11 +912,10 @@ class _ReadStream:
         return "".join(self._pieces)
 
     def read(self, _size):
-        for piece in self._next:
-            return piece
-        if self.fault:
+        piece = next(self._next, None)
+        if piece is None:
             raise self.fault
-        return self._pieces[-1]
+        return piece
 
 
 def _load_with(loader_class, source, limit):

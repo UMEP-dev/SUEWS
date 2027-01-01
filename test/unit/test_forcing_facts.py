@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 import yaml
 
+from edited_sample import judged_as
 from supy._check import check_forcing  # ruff: ignore[import-private-name]
 import supy._load as loading  # ruff: ignore[import-private-name]
 from supy.data_model.core.rule import Rule, RuleError
@@ -200,7 +201,8 @@ def test_observed_water_use_has_one_mark_alone(january, file):
         df = january.assign(Wuh=0.0)
         facts = _facts(_set("Wuh", value)(df), file)
         assert facts["forcing.Wuh.rows_missing"] == missing
-        assert facts["forcing.Wuh.rows_outside"] == 1 - missing
+        beyond = ("rows_outside", "rows_not_finite")
+        assert sum(facts[f"forcing.Wuh.{name}"] for name in beyond) == 1 - missing
 
 
 @pytest.mark.parametrize(
@@ -268,11 +270,13 @@ def test_what_the_rules_ask():
     assert asked == {
         name: (f"forcing.{condition}", "cannot run")
         for name, condition in {
+            "forcing_value_is_finite": "column.rows_not_finite <= 0",
             "forcing_value_within_limits": "column.rows_outside <= 0",
             "forcing_driver_in_every_row": "driver.rows_missing <= 0",
         }.items()
     }
     each = [bound.rule.name for bound in _on_a_file()]
+    assert each.count("forcing_value_is_finite") == len(WITH_LIMITS)
     assert each.count("forcing_value_within_limits") == len(WITH_LIMITS)
     assert each.count("forcing_driver_in_every_row") == len(DRIVERS)
     assert all(bound.is_for_all_sites for bound in _on_a_file())
@@ -301,10 +305,53 @@ def test_a_value_beyond_a_limit_is_told_as_before(full, column, value, count):
     df, path = full
     said, found = _said(_set(column, value)(df), path)
     assert (len(said), len(found)) == (count, count), (said, found)
+    fault = "infinite or no number" if np.isinf(value) else "values outside its limits"
     for message in found:
         assert NAME in message
-        assert f"column {column} has values that are infinite or outside" in message
+        assert f"column {column} has " in message
+        assert fault in message
         assert f"Rows: 1, first line: {LINE}." in message
+        assert ("another unit" in message) == np.isfinite(value)
+
+
+@pytest.mark.parametrize("others", [-999.0, 50.0])
+def test_an_infinite_value_has_no_part_in_what_the_column_goes_from(
+    january, file, others
+):
+    """Nor is it told as one in another unit, also where it is the only value."""
+    df = _set("qn", np.inf)(january.assign(qn=others))
+    _, found = _said(df, file)
+    assert found == [
+        f"In {NAME}, column qn has values that are infinite or no number. Rows: 1, "
+        f"first line: {LINE}. Correct them. Minus infinity counts as a missing value "
+        "instead, except in observed water use."
+    ]
+    _, (_, outside) = _said(_set("qn", 2000.0, ROW + 1)(df), file)
+    low = 2000 if others < -900 else others
+    assert f"The values of the column go from {low:g} to 2000." in outside
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "fault"),
+    [
+        ("Tair", np.inf, "rows_not_finite"),
+        ("Tair", -np.inf, "rows_missing"),
+        ("qn", np.inf, "rows_not_finite"),
+        ("qn", -np.inf, "rows_missing"),
+        ("Wuh", np.inf, "rows_not_finite"),
+        ("Wuh", -np.inf, "rows_not_finite"),
+    ],
+)
+def test_minus_infinity_is_a_missing_value(january, file, column, value, fault):
+    """As for the functions. Only observed water use has one exact mark for none."""
+    df = _set(column, value)(january.assign(**{column: 5.0}))
+    facts = _facts(df, file)
+    counted = ("rows_not_finite", "rows_missing", "rows_outside")
+    found = {name for name in counted if facts[f"forcing.{column}.{name}"]}
+    assert found == {fault}
+    said, rules = _said(df, file)
+    is_told = fault == "rows_not_finite" or column == "Tair"
+    assert (len(said), len(rules)) == (is_told, is_told), (said, rules)
 
 
 def test_the_rows_of_each_fault_are_counted(january, file):
@@ -430,10 +477,12 @@ def test_a_column_without_facts_keeps_what_is_said_of_it(full, column):
     """That another column was judged, or half of this one, does not settle it."""
     said = check_forcing(_set(column, np.inf)(full[0]))
     facts = {f"forcing.{name}.rows_outside": 0 for name in WITH_LIMITS}
+    facts |= {f"forcing.{name}.rows_not_finite": 0 for name in WITH_LIMITS}
     facts |= {f"forcing.{name}.rows_missing": 0 for name in DRIVERS}
     assert decide_on_file(said, {"sites": [{}]}, facts) == ([], [])
     for fact in {
         "rows_outside",
+        "rows_not_finite",
         "rows_missing" if column in DRIVERS else "rows_outside",
     }:
         part = {k: v for k, v in facts.items() if k != f"forcing.{column}.{fact}"}
@@ -445,6 +494,39 @@ def test_a_rule_cannot_be_on_each_of_two_things(other):
     when = f"forcing.{other}.rows_missing == 0"
     with pytest.raises(RuleError, match=r"there is no value|at once"):
         bind_rules([_rule(condition="forcing.column.rows_outside <= 0", when=when)])
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "forcing.driver.rows_missing",
+        "land_cover.surface.sfr",
+        "forcing.Tair.rows_missing, zdm_in",
+    ],
+)
+def test_each_of_cannot_list_two_kinds(other):
+    """A part on a value of the configuration would be judged without the file."""
+    first = "column" if "Tair" not in other else "Tair"
+    condition = f"each of forcing.{first}.rows_outside, {other} <= 0"
+    with pytest.raises(RuleError, match=r"at once|beside a value that is none"):
+        bind_rules([_rule(condition=condition)])
+
+
+def test_each_of_can_list_facts_of_one_kind():
+    condition = "each of forcing.column.rows_outside, forcing.column.rows_missing <= 0"
+    assert len(bind_rules([_rule(condition=condition)])) == 2 * len(WITH_LIMITS)
+
+
+def test_an_example_is_skipped_where_its_own_column_is_not_judged():
+    """That the rule is met for the other columns does not make it pass."""
+    rules = [b for b in _on_a_file() if b.rule.name == "forcing_value_within_limits"]
+    assert judged_as(rules, {"forcing.column.rows_outside": 0}) == "passes"
+    assert judged_as(rules, {"forcing.column.rows_outside": 1}) == "fails"
+    assert judged_as(rules, {"forcing.lai_grass.is_there": 0}) == "skips"
+    others = [b for b in rules if b.column != "Tair"]
+    assert judged_as(others, {"forcing.column.rows_outside": 0}) == "skips"
+    # A finding is one, whatever else the example names.
+    assert judged_as(others, {"forcing.column.rows_outside": 1}) == "fails"
 
 
 def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
@@ -503,7 +585,7 @@ def test_the_rules_decide_on_the_file_with_the_setting(written, monkeypatch):
     (old,), (new,) = _in_both(written("Tair", "99"), monkeypatch)
     assert old.startswith(f"In '{NAME}': `tair` should be between")
     assert new.startswith(
-        f"In {NAME}, column Tair has values that are infinite or outside"
+        f"In {NAME}, column Tair has values outside its limits (-60 to 90 degC)"
     )
     assert f"first line: {LINE}." in new
 

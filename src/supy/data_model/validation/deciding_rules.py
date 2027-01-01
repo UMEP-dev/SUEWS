@@ -134,6 +134,7 @@ _FORCING_LIMITS = Beside(
 )
 
 STANDS_BESIDE: Mapping[str, Beside] = {
+    "forcing_value_is_finite": _FORCING_LIMITS,
     "forcing_value_within_limits": _FORCING_LIMITS,
     "forcing_driver_in_every_row": _FORCING_LIMITS,
     "roughness_length_below_displacement": Beside(

@@ -356,11 +356,16 @@ def _bound(rule: Rule) -> Iterator[BoundRule]:
     for example in (*rule.passes, *rule.fails, *rule.skips):
         for name in example:
             places_in_file(name)
-    for one in rule.each or (rule,):
-        if one.in_turn:
-            yield from _on_each(one, _IN_TURN[one.in_turn])
-        else:
-            yield _bound_once(one)
+    # Asked of the rule as a whole: ``each of`` cannot list two kinds either.
+    members = _IN_TURN.get(rule.in_turn, ())
+    found = [
+        bound
+        for one in rule.each or (rule,)
+        for bound in (_on_each(one, members) if one.in_turn else (_bound_once(one),))
+    ]
+    if len({bound.is_on_a_file for bound in found}) > 1:
+        raise RuleError("each of names a fact about a file beside a value that is none")
+    yield from found
 
 
 def _on_each(rule: Rule, members: Sequence[str]) -> Iterator[BoundRule]:

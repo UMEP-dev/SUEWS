@@ -135,12 +135,14 @@ def judged_as(bounds: Sequence[Any], example: dict[str, Any]) -> str:
     """
     document = sample_for(example)
     rules = tuple(bounds)
-    facts = {**sample_facts(), **facts_for(example)}
-    if any(
-        found.rule
-        for found in check_config(document, rules=rules, files=facts).findings
-    ):
+    given_facts = facts_for(example)
+    facts = {**sample_facts(), **given_facts}
+    report = check_config(document, rules=rules, files=facts)
+    if any(found.rule for found in report.findings):
         return "fails"
+    columns = {name.split(".")[1] for name in given_facts} - {"file", "time"}
+    if not columns <= {done.column for done in report.judged}:
+        return "skips"  # That the other columns are in order says nothing of this one.
     places = {
         place.replace("[i]", ".*") for n in example for place in places_in_file(n)
     }

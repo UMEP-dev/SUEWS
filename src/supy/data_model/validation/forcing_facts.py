@@ -64,7 +64,13 @@ _OF_COLUMN = (
     "largest",
 )
 #: Only for a column of :data:`WITH_LIMITS`.
-_OF_LIMITS = ("limits", "rows_outside", "line_outside")
+_OF_LIMITS = (
+    "limits",
+    "rows_outside",
+    "line_outside",
+    "rows_not_finite",
+    "line_not_finite",
+)
 #: The facts that a message can name but a condition cannot compare.
 NO_NUMBERS = frozenset({"name", "limits", "first", "last"})
 #: The model looks for this number alone where it reads observed water use.
@@ -192,7 +198,8 @@ def _of_column(column: pd.Series, variable: ForcingVariable) -> dict[str, Any]:
     is_mark = values == FORCING_REGISTRY.missing_value
     in_file = np.where(is_mark, values, variable.to_file_unit(values))
     missing = _without_value(in_file, variable)
-    held = in_file[~missing & ~np.isnan(in_file)]
+    is_finite = np.isfinite(in_file)
+    held = in_file[~missing & is_finite]
     facts = {"rows_missing": int(missing.sum()), "line_missing": _first(missing)}
     if held.size:
         facts |= {"smallest": float(held.min()), "largest": float(held.max())}
@@ -202,16 +209,20 @@ def _of_column(column: pd.Series, variable: ForcingVariable) -> dict[str, Any]:
         None if end is None else variable.to_runtime_unit(end)
         for end in variable.validation_range
     )
-    outside = ~missing & ~np.isfinite(values)
+    not_finite = ~missing & ~is_finite
+    outside = np.zeros_like(missing)
     with np.errstate(invalid="ignore"):
         if low is not None:
-            outside |= ~missing & (values < low)
+            outside |= values < low
         if high is not None:
-            outside |= ~missing & (values > high)
+            outside |= values > high
+    outside &= ~missing & is_finite
     return facts | {
         "limits": _limits(variable),
         "rows_outside": int(outside.sum()),
         "line_outside": _first(outside),
+        "rows_not_finite": int(not_finite.sum()),
+        "line_not_finite": _first(not_finite),
     }
 
 

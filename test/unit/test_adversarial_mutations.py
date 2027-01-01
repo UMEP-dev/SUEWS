@@ -130,7 +130,8 @@ PAVED = ("sites", 0, "properties", "land_cover", "paved", "emis")
 THRESHOLD = (*PAVED[:-1], "wet_threshold")
 AREA = (*PAVED[:-1], "sfr")
 UNREAD = ("sites", 0, "properties", "spartacus", "air_ext_lw")
-LISTED = ("sites", 0, "properties", "irrigation", "h_maintain")
+EMISSIONS = ("sites", 0, "properties", "anthropogenic_emissions")
+LISTED = (*EMISSIONS, "co2", "fraction_fossil_fuel_heating")
 LATITUDE = ("sites", 0, "properties", "lat")
 LAYER = (*PAVED[:-1], "thermal_layers", "dz", "value", 1)
 HOUR = ("sites", 0, "properties", "snow", "snow_profile_24hr", "holiday", "1")
@@ -498,7 +499,12 @@ def test_what_a_run_does_without_is_not_demanded(
         (UNREAD, "omit", ..., ""),
         (LISTED, "omit", ..., ""),
         (LISTED, "omit", 10.0, "no gap"),
-        (LISTED, "omit", "site_0: irrigation.h_maintain is missing", "no gap"),
+        (
+            LISTED,
+            "omit",
+            "site_0: co2.fraction_fossil_fuel_heating is missing",
+            "no gap",
+        ),
     ],
 )
 def test_objections(place: Place, change: str, outcome: Any, objection: str) -> None:

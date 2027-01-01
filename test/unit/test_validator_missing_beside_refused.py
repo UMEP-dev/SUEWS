@@ -76,7 +76,7 @@ SURFACE = "surface_inputs_present"
 CONDUCTANCE = "conductance_parameters_present"
 MODEL = "pydantic_model"
 MISSING_HEIGHT = (SURFACE, "field.missing", HEIGHT)
-MISSING_MAX = (CONDUCTANCE, "field.missing", G_MAX)
+MISSING_MAX = (CONDUCTANCE, "field.needed_by_scheme", G_MAX)
 MISSING_SLOPE = ("ohm_coefficients_present", "field.needed_by_scheme", OHM_SLOPE)
 
 
@@ -87,7 +87,7 @@ MISSING_SLOPE = ("ohm_coefficients_present", "field.needed_by_scheme", OHM_SLOPE
         pytest.param({HEIGHT: None}, [MISSING_HEIGHT], id="null"),
         pytest.param(
             {G_MAX: ..., G_K: None},
-            [MISSING_MAX, (CONDUCTANCE, "field.missing", G_K)],
+            [MISSING_MAX, (CONDUCTANCE, "field.needed_by_scheme", G_K)],
             id="one-owner",
         ),
         pytest.param(

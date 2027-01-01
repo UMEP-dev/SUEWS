@@ -194,9 +194,14 @@ def test_updated_yaml_pads_only_critical_missing_physics(tmp_path: Path) -> None
 
     report = validate_config(str(user_file), forcing="off", write_outputs=True)
 
-    missing = {i.yaml_path: i.severity for i in report.issues if i.code == "field.missing"}
-    assert missing["model.physics.net_radiation"] == "ERROR"
-    assert missing["sites[0].properties.conductance.g_max"] == "ERROR"
+    missing = {
+        i.yaml_path: (i.code, i.severity)
+        for i in report.issues
+        if i.code in {"field.missing", "field.needed_by_scheme"}
+    }
+    assert missing["model.physics.net_radiation"] == ("field.missing", "ERROR")
+    g_max = "sites[0].properties.conductance.g_max"
+    assert missing[g_max] == ("field.needed_by_scheme", "ERROR")
     assert "model.control.start_time" not in missing
     assert "sites[0].properties.bogus_extra_field" in {
         i.yaml_path for i in report.issues if i.code == "field.unknown"

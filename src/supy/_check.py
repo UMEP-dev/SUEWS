@@ -115,17 +115,15 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
     # sentinel check. Do not let other large negative values pass as missing.
     is_wuh = _is_water_use(var)
     missing = without_value(ser_to_check, exact=is_wuh)
-    ser_to_check_nan = as_floats(ser_to_check).mask(missing)
+    numbers = as_floats(ser_to_check).mask(missing)
+    flagged = ~numbers.between(min_v, max_v) | ~np.isfinite(numbers)
     if flag_optional or is_wuh:
-        ser_to_check_nan = ser_to_check_nan.loc[~missing]
-    ser_flag = ~ser_to_check_nan.between(min_v, max_v) | ~np.isfinite(
-        ser_to_check_nan
-    )
-    n_flag = ser_flag.sum()
-    if ser_flag.sum() > 0:
+        flagged &= ~missing
+    n_flag = flagged.sum()
+    if n_flag > 0:
         is_accepted_flag = False
-        ind = ser_flag.index[ser_flag]
-        ind = [ser_flag.index.get_loc(x) for x in ind]
+        # The positions are those of the column as it was given.
+        ind = np.flatnonzero(flagged).tolist()
 
         # Variables whose file unit differs from the in-memory unit (pressure:
         # kPa in a file, hPa here) are checked in the in-memory unit; the
@@ -134,7 +132,7 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
         runtime_scaled = _RUNTIME_SCALED_VARIABLES.get(var)
 
         # Special message for wind speed, which speaks of low values alone
-        is_low_wind = var == "u" and not (ser_to_check_nan > max_v).any()
+        is_low_wind = var == "u" and not (numbers > max_v).any()
         if is_low_wind:
             description = (
                 f"Wind speed (`U`) must be >= {min_v} m/s to avoid division by zero "

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from importlib.resources import files
 import logging
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,6 +19,9 @@ from supy.data_model.core.forcing_validation import (
 )
 from supy.data_model.core.model import ModelPhysics
 from supy.data_model.forcing import FORCING_REGISTRY
+from supy.data_model.validation.engine import validate_config
+import supy.data_model.validation.forcing_facts as facts
+import supy.data_model.validation.pipeline.structure_checks as phase_a
 from supy.suews_forcing import SUEWSForcing
 import supy.suews_sim as simulating
 from supy.suews_sim import SUEWSSimulation
@@ -302,3 +307,99 @@ def test_the_repair_says_when_nothing_is_left(
     assert fixed["lai"].tolist()[:3] == [-999.0, 0.0, 2.0]
     assert check_forcing(fixed) is None
     assert any("have been fixed" in text for text in said)
+
+
+@pytest.fixture
+def case(tmp_path: Path) -> Path:
+    """Return the sample configuration beside a file with its first two days."""
+    text = (SAMPLE / "Kc_2012_data_60.txt").read_text(encoding="utf-8")
+    config = yaml.safe_load((SAMPLE / "sample_config.yml").read_text(encoding="utf-8"))
+    control = config["model"]["control"]
+    control["forcing"]["file"] = {"value": "test.txt"}
+    control.update(start_time="2012-01-01", end_time="2012-01-02")
+    (tmp_path / "test.txt").write_text(
+        "\n".join(text.splitlines()[:49]) + "\n", encoding="utf-8"
+    )
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _leaf_area(path: Path, values: list[str]) -> list[str]:
+    """Return the lines of a file with *values* as its first leaf areas."""
+    header, *rows = path.read_text(encoding="utf-8").splitlines()
+    at = header.split().index("lai")
+    held = [row.split() for row in rows]
+    for row, value in zip(held, [*values, *["2"] * len(held)], strict=False):
+        row[at] = value
+    return [header, *(" ".join(row) for row in held)]
+
+
+#: Rows 1 to 7 and 9 have no value, and rows 8 and 12 a wrong one.
+LEAF_AREA = [*["-999"] * 7, "-1", "-999", "2", "2", "-1"]
+
+
+@pytest.mark.parametrize("setting", ["functions", "graph"])
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda lines: lines, [9, 13]),
+        (lambda lines: [*lines[:4], "! a note", "", *lines[4:]], [11, 15]),
+        (lambda lines: [*lines[:10], lines[9], *lines[10:]], [9, 14]),
+    ],
+    ids=["as-is", "comment", "repeated"],
+)
+def test_a_wrong_value_is_named_where_it_stands(
+    case: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[list[str]], list[str]],
+    expected: list[int],
+    setting: str,
+) -> None:
+    """Missing values before it move neither its row nor its line."""
+    monkeypatch.setenv("SUEWS_VALIDATOR", setting)
+    weather = case.with_name("test.txt")
+    lines = change(_leaf_area(weather, LEAF_AREA))
+    weather.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (said,) = check_forcing(read_forcing(str(weather), tstep_mod=None))
+    assert said.endswith("[7, 11]")
+    report = validate_config(case, mode="public", forcing="on")
+    told = [issue.message for issue in report.errors if "lai" in issue.message]
+    assert len(told) == 1
+    if setting == "functions":
+        assert f"line(s): {expected}" in told[0]
+    else:
+        assert f"first line: {expected[0]}." in told[0]
+
+
+def test_rows_with_one_time_are_named_one_by_one(year: pd.DataFrame) -> None:
+    """A repeated time does not change what the other row is called."""
+    frame = year.iloc[[0, 1, 1, 2]].copy()
+    frame["lai"] = [-999.0, 2.0, -1.0, -1.0]
+    assert any(text.endswith("[2, 3]") for text in check_forcing(frame))
+
+
+def test_the_rows_of_a_directory_are_named_by_time(case: Path) -> None:
+    """They come from several files, so that a line says too little."""
+    weather = case.with_name("test.txt")
+    header, *rows = _leaf_area(weather, LEAF_AREA)
+    both = case.with_name("both")
+    both.mkdir()
+    for name, part in (("a.txt", rows[:10]), ("b.txt", rows[10:])):
+        (both / name).write_text("\n".join([header, *part]) + "\n", encoding="utf-8")
+    (said,) = phase_a._validate_single_forcing_file(both, both.parent)
+    assert "found at time(s): 2012-01-01 08:00:00, 2012-01-01 12:00:00" in said
+
+
+def test_a_fault_is_told_where_no_line_can_be_counted(
+    case: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time then says which row it is."""
+
+    monkeypatch.setattr(facts, "lines_of_rows", lambda *_: None)
+    weather = case.with_name("test.txt")
+    lines = _leaf_area(weather, LEAF_AREA)
+    weather.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (said,) = phase_a._validate_single_forcing_file(weather, weather.parent)
+    assert "`lai`" in said
+    assert "found at time(s): 2012-01-01 08:00:00, 2012-01-01 12:00:00" in said

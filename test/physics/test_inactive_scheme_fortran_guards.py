@@ -616,7 +616,7 @@ siteInfo%stebbs = stebbsPrm
 dtLine = 0.0d0
 outSTEBBS = 0.0d0
 call clear_fpe()
-call stebbsonlinecouple(clock, config, forcing, siteInfo, modState, dtLine, 3, outSTEBBS)
+call stebbsonlinecouple(clock, config, forcing, siteInfo, modState, dtLine, 3, 0.0d0, outSTEBBS)
 call assert_no_fpe(102)
 if (supy_error_flag()) stop 15
 if (allocated(modState%stebbsState%buildings)) stop 16

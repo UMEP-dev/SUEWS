@@ -131,7 +131,7 @@ def forcing_facts(
         if value is not None
     }
     rows = [name for name in facts if name.rpartition(".")[2].startswith("line_")]
-    lines = _lines_of_rows(path, table, len(index)) if rows else None
+    lines = lines_of_rows(path, len(index), table) if rows else None
     for name in rows:
         row = facts.pop(name)
         if lines is not None:
@@ -147,20 +147,29 @@ def _names(table: pd.DataFrame) -> list[str | None]:
     return [variable and variable.name for variable in found]
 
 
-def _lines_of_rows(path: Path, table: pd.DataFrame, kept: int) -> np.ndarray | None:
+def lines_of_rows(
+    path: Path, kept: int, table: pd.DataFrame | None = None
+) -> np.ndarray | None:
     """Return the line of the file for each of the *kept* rows, None if that is not sure.
 
-    *table* has all rows of the file. Loading leaves out a row that is there already, and
-    no two rows that it keeps have the same time. Comments and empty lines are no rows.
+    *table* has all rows of the file, which is read for them if it is left out. Loading
+    leaves out a row that is there already, and no two rows that it keeps have the same
+    time. Comments and empty lines are no rows.
     """
+    from ..._load import _read_forcing_table  # ruff: ignore[import-outside-top-level]
+
+    try:
+        if table is None:
+            # The name of a link can say something else about the file than its own does.
+            table = _read_forcing_table(path.resolve())
+        # Not as text: a comment can be in another encoding than that of the numbers.
+        lines = path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()
+    except (OSError, ValueError):
+        # Gone, or no longer a table: the fault found before must still be told.
+        return None
     times = FORCING_REGISTRY.baseline_datetime_columns
     is_time = [name in times for name in _names(table)]
     rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
-    try:
-        # Not as text: a comment can be in another encoding than that of the numbers.
-        lines = path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()
-    except OSError:
-        return None
     held = [n for n, line in enumerate(lines, 1) if line.partition(b"!")[0].strip()]
     # The first is the header.
     if len(held) != len(table) + 1 or len(rows) != kept:

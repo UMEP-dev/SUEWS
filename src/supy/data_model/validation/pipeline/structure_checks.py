@@ -1260,6 +1260,35 @@ def validate_nlayer_limit(user_data: dict) -> list:
                 ))
     return errors
 
+def _name_places(
+    issues: list[str], df_forcing: pd.DataFrame, path: Path
+) -> Generator[str, None, None]:
+    """Give each issue on one line, with the lines of the file for the rows it names.
+
+    The rows are named by their times where a line says too little, as in a directory
+    of several files, or where the lines cannot be counted.
+    """
+    from ..forcing_facts import lines_of_rows  # ruff: ignore[import-outside-top-level]
+
+    lines = None
+    is_counted = False
+    for issue in issues:
+        text = " ".join(issue.split())
+        rows = re.search(r"found at: \[([^\]]+)\]", text)
+        if rows is None:
+            yield text
+            continue
+        held = [int(row) for row in rows[1].split(",")]
+        if not is_counted:
+            lines = lines_of_rows(path, len(df_forcing)) if path.is_file() else None
+            is_counted = True
+        if lines is not None:
+            places = f"line(s): {lines[held].tolist()}"
+        else:
+            places = "time(s): " + ", ".join(str(df_forcing.index[row]) for row in held)
+        yield text.replace(rows[0], f"found at {places}")
+
+
 def _validate_single_forcing_file(
     forcing_path: Path, yaml_dir: Path, physics: dict = None,
     document: Mapping | None = None,
@@ -1290,8 +1319,6 @@ def _validate_single_forcing_file(
     - It loads the forcing data and runs validation using SuPy's `check_forcing` function.
     - Error messages are cleaned and contextualized with file information.
     """
-    import re
-
     forcing_errors = []
     named = forcing_path.as_posix()
 
@@ -1347,37 +1374,10 @@ def _validate_single_forcing_file(
                 # A rule names the file by itself.
                 forcing_errors.extend(found)
             if issues:
-                # Clean up error messages: remove extra whitespace and newlines, clarify indices
-                cleaned_issues = []
-
-                for issue in issues:
-                    # Replace newlines with space and collapse multiple spaces
-                    cleaned = " ".join(issue.split())
-
-                    # Convert row indices to line numbers in .txt file
-                    # Format: "found at: [0, 5, 10]" -> "found at line(s): [2, 7, 12]"
-                    if "found at:" in cleaned:
-                        # Find the list of indices in brackets
-                        match = re.search(r"found at:\s*\[([^\]]+)\]", cleaned)
-                        if match:
-                            indices_str = match.group(1)
-                            # Parse indices and convert to line numbers (add 2: +1 for header, +1 for 1-based)
-                            indices = [int(x.strip()) for x in indices_str.split(",")]
-                            line_numbers = [idx + 2 for idx in indices]
-                            # Format back to string
-                            line_numbers_str = ", ".join(map(str, line_numbers))
-                            # Replace in the message
-                            cleaned = re.sub(
-                                r"found at:\s*\[[^\]]+\]",
-                                f"found at line(s): [{line_numbers_str}]",
-                                cleaned,
-                            )
-
-                    # Add file path context to error message
-                    cleaned_with_context = f"In '{forcing_path.name}': {cleaned}"
-                    cleaned_issues.append(cleaned_with_context)
-
-                forcing_errors.extend(cleaned_issues)
+                forcing_errors.extend(
+                    f"In '{forcing_path.name}': {issue}"
+                    for issue in _name_places(issues, df_forcing, forcing_path)
+                )
     except Exception as e:
         forcing_errors.append(
             f"In '{forcing_path.name}': Forcing validation failed: {str(e)}"

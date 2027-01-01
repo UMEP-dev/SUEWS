@@ -137,14 +137,19 @@ def _per_landcover_forcing_var(name: str) -> Optional[str]:
 
 def _validate_wuh_values(data_forcing: pd.DataFrame) -> None:
     """Validate observed water use before generic sentinel normalisation."""
+    from .util._missing import (  # ruff: ignore[import-outside-top-level]
+        as_floats,
+        without_value,
+    )
+
     for column in data_forcing.columns:
         is_wuh = str(column).casefold() == "wuh" or (
             _per_landcover_forcing_var(str(column)) == "wuh"
         )
         if not is_wuh:
             continue
-        values = data_forcing[column]
-        invalid = (values != FORCING_OPTIONAL_FILL) & (
+        values = as_floats(data_forcing[column])
+        invalid = ~without_value(values, exact=True) & (
             ~np.isfinite(values) | (values < 0)
         )
         if invalid.any():

@@ -217,7 +217,7 @@ def test_observed_water_use_has_one_mark_alone(january, file):
     ids=["as-is", "comment", "empty", "between", "repeated", "below", "behind"],
 )
 def test_a_line_is_that_of_the_file_as_written(change, line, tmp_path, file):
-    """The function counts the rows that were kept, and so names a line above it."""
+    """The facts and the text of the check name the same line."""
     lines = file.read_text(encoding="utf-8").splitlines()
     row = lines[LINE - 1].split()
     row[lines[0].split().index("Tair")] = "99"
@@ -226,6 +226,8 @@ def test_a_line_is_that_of_the_file_as_written(change, line, tmp_path, file):
     path.write_text("\n".join(change(lines)) + "\n", encoding="utf-8")
     assert _facts(_read(path), path)["forcing.Tair.line_outside"] == line
     assert " 99" in path.read_text(encoding="utf-8").split("\n")[line - 1]
+    (said,) = phase_a._validate_single_forcing_file(path, tmp_path)
+    assert f"found at line(s): [{line}]" in said
 
 
 def _quoted(text: str) -> str:
@@ -558,6 +560,30 @@ def test_a_link_is_read_as_what_it_leads_to(written, tmp_path, monkeypatch):
     except OSError:
         pytest.skip("links cannot be made here")
     assert _in_both(path, monkeypatch) == [[], []]
+    path = written("Tair", "99", files="forecast.gz")
+    (old,), (new,) = _in_both(path, monkeypatch)
+    assert f"line(s): [{LINE}]" in old
+    assert f"first line: {LINE}." in new
+
+
+@pytest.mark.parametrize("fault", [OSError, pd.errors.EmptyDataError])
+def test_a_file_that_cannot_be_read_again_is_told_by_times(written, monkeypatch, fault):
+    """The fault is found already, only its line is not."""
+    path = written("Tair", "99")
+
+    read = loading._read_forcing_table
+    tables = []
+
+    def _read_once(file: Path, *args: Any) -> pd.DataFrame:
+        if tables:
+            raise fault("interrupted")
+        tables.append(read(file, *args))
+        return tables[0]
+
+    monkeypatch.setattr(loading, "_read_forcing_table", _read_once)
+    (said,) = _forcing_errors(path)
+    assert "`tair` should be between" in said
+    assert "time(s): 2012-" in said
 
 
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):

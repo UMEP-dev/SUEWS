@@ -88,6 +88,11 @@ _RUNTIME_SCALED_VARIABLES = {
 }
 
 
+def _is_water_use(var: str) -> bool:
+    """Return True for observed water use, in which only -999 itself is missing."""
+    return var.lower() == "wuh" or var.lower().startswith("wuh_")
+
+
 # checking the range of each parameter
 def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
     var = ser_to_check.name.lower()
@@ -104,26 +109,21 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
         flag_optional = True
 
     # if the parameter is optional and not set, it is accepted
-    from .util import to_nan
-    from .util._missing import SUEWS_MISSING
+    from .util._missing import as_floats, without_value
 
     # Observed water use is consumed by the kernel with an exact -999
     # sentinel check. Do not let other large negative values pass as missing.
-    is_wuh = var == "wuh" or var.startswith("wuh_")
-    if is_wuh:
-        ser_to_check_nan = ser_to_check.loc[ser_to_check != SUEWS_MISSING]
-    else:
-        ser_to_check_nan = to_nan(ser_to_check)
-    if flag_optional and not is_wuh:
-        ser_to_check_nan = ser_to_check_nan.dropna()
-    ser_flag = ~ser_to_check_nan.between(min_v, max_v) | ~np.isfinite(
-        ser_to_check_nan
-    )
-    n_flag = ser_flag.sum()
-    if ser_flag.sum() > 0:
+    is_wuh = _is_water_use(var)
+    missing = without_value(ser_to_check, exact=is_wuh)
+    numbers = as_floats(ser_to_check).mask(missing)
+    flagged = ~numbers.between(min_v, max_v) | ~np.isfinite(numbers)
+    if flag_optional or is_wuh:
+        flagged &= ~missing
+    n_flag = flagged.sum()
+    if n_flag > 0:
         is_accepted_flag = False
-        ind = ser_flag.index[ser_flag]
-        ind = [ser_flag.index.get_loc(x) for x in ind]
+        # The positions are those of the column as it was given.
+        ind = np.flatnonzero(flagged).tolist()
 
         # Variables whose file unit differs from the in-memory unit (pressure:
         # kPa in a file, hPa here) are checked in the in-memory unit; the
@@ -131,11 +131,16 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
         # read it (gh#1547).
         runtime_scaled = _RUNTIME_SCALED_VARIABLES.get(var)
 
-        # Special message for wind speed
-        if var == "u":
+        # Special message for wind speed, which speaks of low values alone
+        is_low_wind = var == "u" and not (numbers > max_v).any()
+        if is_low_wind:
+            n_low = (numbers < min_v).sum()
+            counts = [f"{n_low} values below {min_v} m/s"] if n_low else []
+            if n_flag > n_low:
+                counts.append(f"{n_flag - n_low} row(s) without a value")
             description = (
                 f"Wind speed (`U`) must be >= {min_v} m/s to avoid division by zero "
-                f"errors in atmospheric calculations. {n_flag} values below {min_v} m/s "
+                f"errors in atmospheric calculations. {' and '.join(counts)} "
                 f"found at:\n {ind}"
             )
             suggestion = (
@@ -159,7 +164,7 @@ def check_range(ser_to_check: pd.Series, rule_var: dict) -> Tuple:
             )
     if not is_accepted_flag:
         is_accepted = is_accepted_flag
-        if var != "u":
+        if not is_low_wind:
             suggestion = "change the parameter to fall into the acceptable range"
     else:
         is_accepted = is_accepted_flag
@@ -235,10 +240,10 @@ def _matches_option_value(actual_value, option_value) -> bool:
 
 def _invalid_required_data_mask(series: pd.Series) -> pd.Series:
     """Return rows that cannot satisfy an active forcing requirement."""
-    from .util._missing import SUEWS_MISSING_THRESHOLD
+    from .util._missing import as_floats, without_value
 
-    numeric = pd.to_numeric(series, errors="coerce")
-    return numeric.isna() | ~np.isfinite(numeric) | (numeric <= SUEWS_MISSING_THRESHOLD)
+    numeric = as_floats(pd.to_numeric(series, errors="coerce"))
+    return without_value(numeric) | ~np.isfinite(numeric)
 
 
 def _observed_lai_source_columns(
@@ -286,22 +291,23 @@ def _check_observed_lai_nonneg(
         ``True`` when invalid rows were found and an issue was appended,
         ``False`` otherwise.
     """
-    from .util._missing import SUEWS_MISSING_THRESHOLD
+    from .util._missing import SUEWS_MISSING_THRESHOLD, as_floats, without_value
 
-    ser_lai = pd.to_numeric(df_forcing[lai_col], errors="coerce")
+    ser_lai = as_floats(pd.to_numeric(df_forcing[lai_col], errors="coerce"))
 
+    # Each row counts under one heading only.
     mask_missing = ser_lai.isna()
     mask_nonfinite = ~np.isfinite(ser_lai) & ~mask_missing
-    mask_negative = ser_lai < 0.0
-    mask_invalid = mask_missing | mask_nonfinite | mask_negative
+    mask_sentinel = without_value(ser_lai) & np.isfinite(ser_lai)
+    mask_negative = (ser_lai < 0.0) & np.isfinite(ser_lai) & ~mask_sentinel
+    mask_invalid = mask_missing | mask_nonfinite | mask_sentinel | mask_negative
     n_invalid = int(mask_invalid.sum())
     if n_invalid == 0:
         return False
 
-    mask_sentinel = (ser_lai <= SUEWS_MISSING_THRESHOLD).fillna(False)
     n_missing = int(mask_missing.sum())
     n_sentinel = int(mask_sentinel.sum())
-    n_physically_invalid = int((mask_negative & ~mask_sentinel).sum())
+    n_physically_invalid = int(mask_negative.sum())
 
     parts = []
     if n_missing > 0:
@@ -309,7 +315,10 @@ def _check_observed_lai_nonneg(
     if mask_nonfinite.any():
         parts.append(f"{int(mask_nonfinite.sum())} row(s) with infinite values")
     if n_sentinel > 0:
-        parts.append(f"{n_sentinel} row(s) at/below the missing sentinel (-999)")
+        parts.append(
+            f"{n_sentinel} row(s) with a missing sentinel (at or below "
+            f"{SUEWS_MISSING_THRESHOLD:g})"
+        )
     if n_physically_invalid > 0:
         parts.append(
             f"{n_physically_invalid} row(s) with negative values in "
@@ -376,23 +385,119 @@ def validate_forcing_cadence(index: pd.Index, tstep: int) -> None:
         )
 
 
+def _range_rules(var: str) -> dict | None:
+    """Return the table of limits that holds a forcing column, None without one."""
+    if var in {"iy", "id", "it", "imin", "isec"}:
+        return None
+    for rules in (_FORCING_RUNTIME_RULES, dict_rules_indiv):
+        if var.lower() in rules:
+            return rules
+    return None
+
+
+def _clipped(column: pd.Series, rules: dict) -> pd.Series:
+    """Return a column with each value outside its limits set to the nearest limit.
+
+    A row without a value stays one: there is nothing in it to clip. Every other row
+    keeps what it holds, and the column its type if that can hold the limit.
+    """
+    from .util._missing import (  # ruff: ignore[import-outside-top-level]
+        SUEWS_MISSING,
+        as_floats,
+        without_value,
+    )
+
+    limits = rules[column.name.lower()]["param"]
+    is_wuh = _is_water_use(column.name)
+    held = as_floats(column).to_numpy()
+    # "-inf" and "inf" stand for no limit.
+    clipped = np.clip(held, float(limits["min"]), float(limits["max"]))
+    if is_wuh:
+        # The model knows one mark only for observed water use.
+        clipped[~np.isfinite(held)] = SUEWS_MISSING
+    missing = without_value(column, exact=is_wuh).to_numpy()
+    rows = np.flatnonzero(~missing & (clipped != held))
+    values = clipped[rows]
+
+    repaired = column.copy()
+    type_held = getattr(column.dtype, "numpy_dtype", column.dtype)
+    with np.errstate(invalid="ignore"):
+        is_exact = (values.astype(type_held) == values).all()
+    if not is_exact:
+        is_nullable = pd.api.types.is_extension_array_dtype(column.dtype)
+        repaired = repaired.astype("Float64" if is_nullable else float)
+    repaired.iloc[rows] = values
+    return repaired
+
+
+def _clip_outliers(df_forcing: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy with the values outside the limits set to the nearest limit."""
+    clipped = df_forcing.copy()
+    for var in df_forcing.columns:
+        rules = _range_rules(var)
+        if rules is not None and not check_range(df_forcing[var], rules)[1]:
+            clipped[var] = _clipped(df_forcing[var], rules)
+    return clipped
+
+
 def check_forcing(
     df_forcing: pd.DataFrame,
     fix=False,
     physics=None,
     lai_bounds=None,
 ):
+    """Check forcing data, and with *fix* clip the values outside the limits.
+
+    Parameters
+    ----------
+    df_forcing : pd.DataFrame
+        Forcing in the units that the model uses.
+    fix : bool, optional
+        Return a copy in which each value outside the limits of its column is set to
+        the nearest limit. A row without a value stays as it is, and the log says
+        which faults are left. A column of whole numbers becomes one of floats where
+        its type cannot hold the limit.
+    physics : dict, optional
+        Physics options. The observations that they need are then checked too.
+    lai_bounds : optional
+        Accepted for compatibility and not used.
+
+    Returns
+    -------
+    list of str, pd.DataFrame or None
+        With *fix*, the forcing. Without it, the faults, or None where there are none.
+    """
+    logger_supy.info("SuPy is validating `df_forcing`...")
+    list_issues = _forcing_issues(df_forcing, physics)
+    if not list_issues:
+        logger_supy.info("All checks for `df_forcing` passed!")
+        return df_forcing.copy() if fix else None
+    if not fix:
+        logger_supy.error("\n".join(["Issues found in `df_forcing`:", *list_issues]))
+        return list_issues
+    clipped = _clip_outliers(df_forcing)
+    left = _forcing_issues(clipped, physics)
+    if left:
+        logger_supy.warning(
+            "\n".join([
+                "Each value outside its limits is set to the nearest limit, where there "
+                "is one. These issues are left in the data returned:",
+                *left,
+            ])
+        )
+    else:
+        logger_supy.info("detected issues have been fixed by clipping off outliers")
+    return clipped
+
+
+def _forcing_issues(df_forcing: pd.DataFrame, physics=None) -> list[str]:
+    """Return what is wrong with forcing data, an empty list where nothing is."""
     from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
 
-    if fix:
-        df_forcing_fix = df_forcing.copy()
-    logger_supy.info("SuPy is validating `df_forcing`...")
-    # ``lai_bounds`` is accepted for compatibility with PR #1420 review
-    # builds. Observed LAI is deliberately not compared against LAImin/LAImax:
+    # Observed LAI is deliberately not compared against LAImin/LAImax:
     # under ``laimethod=0`` it passes through after non-negative validation.
     # collect issues
     list_issues = []
-    flag_valid = True
     # check the following:
     # 1. correct columns
     col_df = df_forcing.columns
@@ -405,7 +510,6 @@ def check_forcing(
     if len(set_diff) > 0:
         str_issue = f"Missing columns found: {sorted(set_diff)}"
         list_issues.append(str_issue)
-        flag_valid = False
     # 1.2 forcing is matched by column name, not by position (gh#1372,
     # gh#1378). Per-landcover extras (``lai_<surface>``,
     # ``wuh_<surface>``) are appended after the canonical 24 columns,
@@ -422,7 +526,6 @@ def check_forcing(
     if unknown_cols:
         str_issue = f"Unknown forcing columns: {unknown_cols}"
         list_issues.append(str_issue)
-        flag_valid = False
 
     # 2. valid timestamps:
     ind_df = df_forcing.index
@@ -430,73 +533,36 @@ def check_forcing(
     if not isinstance(ind_df, pd.DatetimeIndex):
         str_issue = f"Index must be {pd.DatetimeIndex}"
         list_issues.append(str_issue)
-        flag_valid = False
     # 2.2 no duplicates
     if ind_df.has_duplicates:
         ind_dup = ind_df[ind_df.duplicated()]
         str_issue = f"Timestamps have duplicates: {ind_dup}"
         list_issues.append(str_issue)
-        flag_valid = False
 
     # 2.3 monotonically increasing
     if not ind_df.is_monotonic_increasing:
         str_issue = f"Timestamps must be monotonically increasing"
         list_issues.append(str_issue)
-        flag_valid = False
 
     # 2.4 must have a valid `freq` attribute
     if hasattr(ind_df, "freq"):
         if ind_df.freq is None:
             str_issue = f"Temporal index must have a valid `freq`"
             list_issues.append(str_issue)
-            flag_valid = False
     else:
         str_issue = f"Temporal index must have `freq` attribute"
         list_issues.append(str_issue)
-        flag_valid = False
 
     # 3. valid physical ranges
     for var in col_df:
-        if var in ["iy", "id", "it", "imin", "isec"]:
+        # gh#1372 review: skip the time columns and any column that does not have
+        # a range rule registered, such as one that the model does not know.
+        rules = _range_rules(var)
+        if rules is None:
             continue
-        # gh#1372 review: skip per-landcover extras (lai_<surface>,
-        # wuh_<surface>) and any other non-canonical column that does not
-        # have a range rule registered. The named-column reader keeps
-        # extras inline on the returned DataFrame for downstream physics
-        # work; without this guard the lookup in dict_rules_indiv would
-        # KeyError on every extra.
-        var_key = var.lower()
-        if var_key not in dict_rules_indiv and var_key not in _FORCING_RUNTIME_RULES:
-            continue
-        ser_var = df_forcing.loc[:, var].copy()
-        rules = (
-            _FORCING_RUNTIME_RULES
-            if var_key in _FORCING_RUNTIME_RULES
-            else dict_rules_indiv
-        )
-        res_check = check_range(ser_var, rules)
+        res_check = check_range(df_forcing[var], rules)
         if not res_check[1]:
-            str_issue = res_check[2]
-            list_issues.append(str_issue)
-            flag_valid = False
-            if fix:
-                var_check = var.lower()
-                min_v = rules[var_check]["param"]["min"]
-                max_v = rules[var_check]["param"]["max"]
-                min_v = -np.inf if isinstance(min_v, str) else min_v
-                max_v = np.inf if isinstance(max_v, str) else max_v
-                missing_mask = None
-                nonfinite_mask = None
-                if var_check == "wuh" or var_check.startswith("wuh_"):
-                    from .util._missing import SUEWS_MISSING
-
-                    missing_mask = ser_var == SUEWS_MISSING
-                    nonfinite_mask = ~np.isfinite(ser_var)
-                ser_var = ser_var.clip(lower=min_v, upper=max_v)
-                if missing_mask is not None:
-                    ser_var.loc[missing_mask] = SUEWS_MISSING
-                    ser_var.loc[nonfinite_mask] = SUEWS_MISSING
-                df_forcing_fix.loc[:, var] = ser_var.values
+            list_issues.append(res_check[2])
 
     # 4. check physics-specific requirements if physics dict is provided
     if physics is not None:
@@ -535,7 +601,6 @@ def check_forcing(
                         lai_sources, missing_lai = _observed_lai_source_columns(
                             df_forcing
                         )
-                        lai_source_invalid = False
                         if missing_lai:
                             str_issue = (
                                 "Physics option "
@@ -547,20 +612,14 @@ def check_forcing(
                                 f"{missing_lai}."
                             )
                             list_issues.append(str_issue)
-                            lai_source_invalid = True
                         checked_sources = set()
                         for _, lai_col in lai_sources:
                             if lai_col in checked_sources:
                                 continue
                             checked_sources.add(lai_col)
-                            lai_source_invalid = (
-                                _check_observed_lai_nonneg(
-                                    df_forcing, list_issues, lai_col=lai_col
-                                )
-                                or lai_source_invalid
+                            _check_observed_lai_nonneg(
+                                df_forcing, list_issues, lai_col=lai_col
                             )
-                        if lai_source_invalid:
-                            flag_valid = False
                     for col in required_cols:
                         if col in df_forcing.columns:
                             # Under laimethod=0 the completeness/non-negative
@@ -592,7 +651,6 @@ def check_forcing(
                                     f"https://docs.suews.io/stable/inputs/tables/RunControl/scheme_options.html"
                                 )
                                 list_issues.append(str_issue)
-                                flag_valid = False
 
         # Compound requirements cannot be represented by the historical
         # FORCING_REQUIREMENTS mapping. Evaluate them directly from the same
@@ -613,7 +671,6 @@ def check_forcing(
                         "but it is missing."
                     )
                     list_issues.append(str_issue)
-                    flag_valid = False
                     continue
                 invalid_mask = _invalid_required_data_mask(df_forcing[col])
                 n_invalid = int(invalid_mask.sum())
@@ -624,20 +681,8 @@ def check_forcing(
                         "missing, non-numeric, or sentinel values."
                     )
                     list_issues.append(str_issue)
-                    flag_valid = False
 
-    if not flag_valid:
-        str_issue = "\n".join(["Issues found in `df_forcing`:"] + list_issues)
-        if not fix:
-            logger_supy.error(str_issue)
-            return list_issues
-        else:
-            logger_supy.info("detected issues have been fixed by clipping off outliers")
-            return df_forcing_fix
-    else:
-        logger_supy.info("All checks for `df_forcing` passed!")
-        if fix:
-            return df_forcing
+    return list_issues
 
 
 def _uses_heat_of_people(state: pd.Series) -> bool:

@@ -64,8 +64,15 @@ _EACH_OF = re.compile(
 )
 #: Between the parts of ``when``, but not between the two numbers of a range.
 _AND = re.compile(rf"\s+and\s+(?!{_NUMBER}(?:\s|$))")
-#: Stands for each surface in turn, as in ``land_cover.surface.sfr``.
-_SURFACE = re.compile(r"(?<=\.)surface(?=\.)")
+#: Stands for each surface in turn, as in ``land_cover.surface.sfr``, or for each column
+#: of the forcing file, as in ``forcing.column.rows_outside``. A driver is a column that
+#: every run needs.
+_IN_TURN = re.compile(
+    r"(?<=\.)(?<!\bforcing\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)",
+    re.ASCII,
+)
+#: What stands in front of a fact about a file that the configuration names.
+_OF_A_FILE = "forcing."
 _WORD = r"[A-Za-z]\w*"
 _CHOICE = re.compile(
     rf"\s*({_NAME})\s+is\s+(?:one\s+of\s+({_WORD}(?:\s*,\s*{_WORD})+)|({_WORD}))\s*",
@@ -121,6 +128,11 @@ def _is_number(value: Any) -> bool:
 def _plainly(value: Any) -> str:
     """Write a value that no limit in the condition depends on."""
     return _rounded(value, ROUND_HALF_EVEN) if _is_number(value) else str(value)
+
+
+def _in_full(value: Any) -> str:
+    """Write a value of a file so that it can be found there and told from a limit."""
+    return f"{value:.15g}" if _is_number(value) else str(value)
 
 
 @dataclass(frozen=True)
@@ -412,12 +424,17 @@ class Rule:
         - ``each of a, b, c >= 0`` is one rule for several values, each judged and
           reported for itself. The end is that of any condition on one value.
         - ``land_cover.surface.sfr`` stands for each surface that has the value.
+        - ``forcing.qn.rows_missing`` is a fact about the forcing file
+          (``validation.forcing_facts`` has them all). ``forcing.column.`` stands for
+          each column that has limits, and ``forcing.driver.`` for each that every run
+          needs. Without such a file the rule is not judged.
     message : str
         What is wrong and what to do about it. ``{zdm_in}`` stands for the number of
         a value that the rule names, or for the name of the method chosen, and
         ``{i}`` for the ``i`` at which the condition is not met. Where the condition
         begins with one value, or with ``each of`` several, ``{name}`` is the one that
-        fails and ``{value}`` its number.
+        fails and ``{value}`` its number. A fact about the forcing file, such as
+        ``{forcing.file.name}``, can be shown also where the condition does not name it.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops or a result is invalid; ``doubt`` where
         the model can calculate but the value is unusual.
@@ -502,6 +519,7 @@ class Rule:
         named |= {"i"} if moving else set()
         named |= {"name"} if self.subject else set()
         named |= {"value"} if self.subject in self.requires.names else set()
+        named |= {*self.shows}
         if unknown := [n for n in _SHOWN.findall(self.message) if n not in named]:
             raise RuleError(
                 f"the message shows {unknown[0]!r}, which the condition does not name"
@@ -528,19 +546,30 @@ class Rule:
         )
 
     @property
-    def is_for_surfaces(self) -> bool:
-        """Whether the rule is one for each surface."""
-        return bool(_SURFACE.search(f"{self.condition} {self.when or ''}"))
+    def in_turn(self) -> str | None:
+        """What the rule is on each of: ``surface``, ``column``, ``driver`` or None."""
+        text = f"{self.condition} {self.when or ''} {self.message}"
+        found = dict.fromkeys(_IN_TURN.findall(text))
+        if len(found) > 1:
+            raise RuleError(f"it is on each {' and each '.join(found)} at once")
+        return next(iter(found), None)
 
-    def on(self, surface: str) -> Rule:
-        """Return the rule for one surface, named in place of ``surface``."""
+    def on(self, one: str) -> Rule:
+        """Return the rule for one surface or column, named in place of all."""
         return replace(
             self,
-            condition=_SURFACE.sub(surface, self.condition),
-            message=_SURFACE.sub(surface, self.message),
-            when=self.when and _SURFACE.sub(surface, self.when),
-            yardstick=[_SURFACE.sub(surface, name) for name in self.yardstick],
+            condition=_IN_TURN.sub(one, self.condition),
+            message=_IN_TURN.sub(one, self.message),
+            when=self.when and _IN_TURN.sub(one, self.when),
+            yardstick=[_IN_TURN.sub(one, name) for name in self.yardstick],
         )
+
+    @property
+    def shows(self) -> tuple[str, ...]:
+        """The facts about a file that the message alone names."""
+        named = {*self.requires.names, *(n for p in self.applies for n in p.names)}
+        shown = dict.fromkeys(_SHOWN.findall(self.message))
+        return tuple(n for n in shown if n.startswith(_OF_A_FILE) and n not in named)
 
     @cached_property
     def requires(self) -> Condition:
@@ -620,6 +649,8 @@ class Rule:
                 name = self.subject
             if name in self.requires.names:
                 return self.requires.shown(name, values)
+            if name in self.shows:
+                return _in_full(values[name])
             return _plainly(values[name])
 
         return _SHOWN.sub(lambda m: shown(m[1]), self.message)

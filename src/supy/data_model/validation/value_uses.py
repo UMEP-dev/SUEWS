@@ -29,6 +29,7 @@ from ..core.provenance import _same_physical_value
 from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
 from ..core.value_use import SAVED, WRITTEN, Each, ValueUse
+from .forcing_facts import FORCING_FILE, fact_names
 from .read_conditions import (
     ALWAYS,
     Condition,
@@ -488,6 +489,9 @@ class RunValues:
         The starting values of the state that the run continues from, by grid
         (``saved_state.read_saved_states``). None for a fresh run. A value
         that is missing there blocks; the configured one never takes its place.
+    files : mapping, optional
+        What is known of a file that the configuration names, by the names of the facts
+        (``forcing_facts.fact_names``). A fact that is not there is ``off``.
     graph : ActivationGraph, optional
         The graph that holds the uses, by default the one of ``SUEWSConfig``.
     strict : bool, default False
@@ -508,16 +512,20 @@ class RunValues:
         config: Any,
         saved: SavedStates | None = None,
         *,
+        files: Mapping[str, Any] | None = None,
         graph: ActivationGraph | None = None,
         strict: bool = False,
     ):
         self.config, self.saved, self.strict = config, saved, strict
+        self.files = files or {}
         self.graph = graph or compile_activation_graph()
         self._outcomes: dict[str, Outcome] = {}
 
     def outcome(self, address: str) -> Outcome:
         """Return what the use or field at *address* gives, such as ``...alb_id@start``."""
         path, at, result = address.partition("@")
+        if result in fact_names():
+            return self._of_a_file(result)
         segments, _ = _parse_path(path)
         address = _label(segments) + at + result
         if address not in self._outcomes:
@@ -529,6 +537,12 @@ class RunValues:
                     found = (self._saved if result else self._given)(address, segments)
             self._outcomes[address] = found
         return self._outcomes[address]
+
+    def _of_a_file(self, name: str) -> Outcome:
+        """Return a fact about a file. Its place is where the file is named."""
+        if name not in self.files:
+            return Outcome("off")
+        return Outcome("value", self.files[name], (FORCING_FILE,))
 
     def _not_read(self, segments: tuple[str, ...]) -> Outcome | None:
         """Return the outcome of a field that the run does not read, else None.

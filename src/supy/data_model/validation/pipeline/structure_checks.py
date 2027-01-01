@@ -41,6 +41,7 @@ from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ..applicability import flatten_valid_selectors
+from ..deciding_rules import decide_on_file, rules_decide
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
     TEN_MINUTE_PROFILE_ALIAS_GROUPS,
@@ -1261,6 +1262,7 @@ def validate_nlayer_limit(user_data: dict) -> list:
 
 def _validate_single_forcing_file(
     forcing_path: Path, yaml_dir: Path, physics: dict = None,
+    document: Mapping | None = None,
 ) -> list:
     """
     Validate a single forcing data file.
@@ -1273,6 +1275,9 @@ def _validate_single_forcing_file(
         Directory containing the YAML configuration file (used to resolve relative paths).
     physics : dict, optional
         Physics configuration dictionary for physics-specific validation (default is None).
+    document : mapping, optional
+        The configuration. With ``SUEWS_VALIDATOR=graph`` the rules kept as data then
+        decide on the file where they stand beside what ``check_forcing`` says.
 
     Returns
     -------
@@ -1288,6 +1293,7 @@ def _validate_single_forcing_file(
     import re
 
     forcing_errors = []
+    named = forcing_path.as_posix()
 
     # Resolve relative path from YAML location
     if not forcing_path.is_absolute():
@@ -1301,14 +1307,25 @@ def _validate_single_forcing_file(
     # Import check_forcing and loader from supy
     try:
         from supy._check import check_forcing
-        from supy._load import load_SUEWS_Forcing_met_df_yaml
+        from supy._load import (
+            _read_forcing_file,
+            load_SUEWS_Forcing_met_df_yaml,
+            merge_forcing_frames,
+        )
     except ImportError as e:
         forcing_errors.append(f"Cannot import required functions from supy: {str(e)}")
         return forcing_errors
 
     # Load forcing data using the proper loader
     try:
-        df_forcing = load_SUEWS_Forcing_met_df_yaml(str(forcing_path))
+        table = None
+        # The rows of a directory come from several files and have no facts.
+        if document is not None and rules_decide() and forcing_path.is_file():
+            path = forcing_path.resolve()
+            rows, table = _read_forcing_file(path)
+            df_forcing = merge_forcing_frames([rows], [str(path)])
+        else:
+            df_forcing = load_SUEWS_Forcing_met_df_yaml(str(forcing_path))
     except Exception as e:
         forcing_errors.append(
             f"In '{forcing_path.name}': Failed to read forcing file: {str(e)}"
@@ -1319,6 +1336,16 @@ def _validate_single_forcing_file(
     try:
         with _mute_supy_logs():
             issues = check_forcing(df_forcing, fix=False, physics=physics)
+            if table is not None:
+                from ..forcing_facts import forcing_facts
+
+                try:
+                    facts = forcing_facts(df_forcing, table, forcing_path, named)
+                    found, issues = decide_on_file(issues or [], document, facts)
+                except Exception as e:  # What the function says counts all the same.
+                    found = [f"In '{forcing_path.name}': The rules failed: {e}"]
+                # A rule names the file by itself.
+                forcing_errors.extend(found)
             if issues:
                 # Clean up error messages: remove extra whitespace and newlines, clarify indices
                 cleaned_issues = []
@@ -1591,6 +1618,7 @@ def validate_forcing_data(
     physics: dict = None,
     *,
     _preloaded_user_data=_MISSING,
+    document: Mapping | None = None,
 ) -> tuple:
     """
     Validate forcing data file(s) referenced in the user YAML configuration.
@@ -1601,6 +1629,9 @@ def validate_forcing_data(
         Path to the user YAML configuration file.
     physics : dict, optional
         Physics configuration dictionary for physics-specific validation (default is None).
+    document : mapping, optional
+        The configuration, for the rules on a forcing file
+        (see :func:`_validate_single_forcing_file`).
 
     Returns
     -------
@@ -1676,7 +1707,7 @@ def validate_forcing_data(
             # Validate all files in the list
             for fpath in forcing_file_path:
                 file_errors = _validate_single_forcing_file(
-                    Path(fpath), yaml_dir, physics=physics
+                    Path(fpath), yaml_dir, physics=physics, document=document
                 )
                 forcing_errors.extend(file_errors)
 
@@ -1690,7 +1721,7 @@ def validate_forcing_data(
         forcing_file_paths = forcing_file_path
         yaml_dir = Path(user_yaml_file).parent
         file_errors = _validate_single_forcing_file(
-            Path(forcing_file_path), yaml_dir, physics=physics
+            Path(forcing_file_path), yaml_dir, physics=physics, document=document
         )
         forcing_errors.extend(file_errors)
 

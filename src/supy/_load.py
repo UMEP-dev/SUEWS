@@ -1265,6 +1265,12 @@ def _apply_named_column_matching(
     return df_canonical
 
 
+def _read_forcing_file(path, source_contract=None, *, units=None):
+    """Return the rows of one file as the model takes them, and its table as written."""
+    table = _read_forcing_table(path, source_contract)
+    return _apply_named_column_matching(table.drop_duplicates(), units=units), table
+
+
 def load_SUEWS_Forcing_met_df_yaml(
     path_forcing, on_conflict="error", *, source_contract=None,
     units: Optional[Mapping[str, str]] = None,
@@ -1297,10 +1303,7 @@ def load_SUEWS_Forcing_met_df_yaml(
     # gh#1372 fix: canonicalise per file before concat (see
     # load_SUEWS_Forcing_met_df_pattern for the full rationale).
     canonical_per_file = [
-        _apply_named_column_matching(
-            _read_forcing_table(fn, source_contract).drop_duplicates(), units=units
-        )
-        for fn in file_list
+        _read_forcing_file(fn, source_contract, units=units)[0] for fn in file_list
     ]
     return merge_forcing_frames(
         canonical_per_file,

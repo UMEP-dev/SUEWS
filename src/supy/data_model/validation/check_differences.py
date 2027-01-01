@@ -9,12 +9,14 @@ present check that no rule stands beside is counted, not compared.
 from __future__ import annotations
 
 from collections.abc import Collection, Container, Iterator, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
 from .applicability import canonical_switch_path
-from .deciding_rules import STANDS_BESIDE, says, site_of
+from .deciding_rules import STANDS_BESIDE, Beside, says, site_of
+from .rule_binding import compile_rules
 from .rule_check import check_config
 
 __all__ = ["Difference", "compare", "list_differences"]
@@ -36,6 +38,16 @@ class Difference(NamedTuple):
     message: str
 
 
+@cache
+def _beside() -> Mapping[str, Beside]:
+    """Return the function beside each rule, without the rules on a forcing file.
+
+    Those need the rows of the file, which are not read here.
+    """
+    on_a_file = {bound.rule.name for bound in compile_rules() if bound.is_on_a_file}
+    return {rule: b for rule, b in STANDS_BESIDE.items() if rule not in on_a_file}
+
+
 def list_differences(
     file: str | Path,
     findings: Sequence[Mapping[str, Any]],
@@ -54,7 +66,7 @@ def list_differences(
     )
 
     judged = {e["rule_id"] for e in evaluations if e["status"] == "completed"}
-    if not judged.intersection(beside.rule for beside in STANDS_BESIDE.values()):
+    if not judged.intersection(beside.rule for beside in _beside().values()):
         return ["nothing compared: the present check stopped before its rules"]
     written = load_yaml_bounded(decode_yaml_bytes(Path(file).read_bytes()))
     try:
@@ -115,12 +127,12 @@ def compare(
         ):
             continue
         old, now = present.get((rule, site)), new.get((rule, site))
-        if not old and STANDS_BESIDE[rule].rule not in judged:
+        if not old and _beside()[rule].rule not in judged:
             continue
         if not now and any(
             {(other, site), (other, None)} & (held_back | set(new))
-            for other, beside in STANDS_BESIDE.items()
-            if beside == STANDS_BESIDE[rule]
+            for other, beside in _beside().items()
+            if beside == _beside()[rule]
         ):
             continue  # Another rule about the same words has the say here.
         found.append(
@@ -149,7 +161,7 @@ def compare(
 def _rules_beside(finding: Mapping[str, Any]) -> Iterator[str]:
     """Yield the rules that stand beside a present *finding*."""
     told_by = {finding["rule_id"], *finding.get("also_reported_by", ())}
-    for rule, beside in STANDS_BESIDE.items():
+    for rule, beside in _beside().items():
         if beside.rule in told_by and says(finding["message"], beside.words):
             yield rule
 

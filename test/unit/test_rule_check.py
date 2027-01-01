@@ -363,7 +363,8 @@ def test_without_a_site_nothing_is_in_order(sites):
     report = _check({"sites": sites})
     assert report.outcome == STOPS
     assert [found.paths for found in report.findings] == [("sites",)]
-    assert set(_held_back(report)) == {b.rule.name for b in compile_rules()}
+    on_sites = {b.rule.name for b in compile_rules() if not b.is_on_a_file}
+    assert set(_held_back(report)) == on_sites
 
 
 def test_what_cannot_be_worked_out_names_what_it_is_made_from():

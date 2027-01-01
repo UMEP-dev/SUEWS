@@ -1720,57 +1720,57 @@ Rules on the block itself: :ref:`Surface conductance parameters <validation-rule
      - Judged with others
    * - ``g_max``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_k``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_q_base``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_q_shape``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_t``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``g_sm``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``kmax``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``s1``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``s2``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``tl``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``th``
      - number
-     - any of land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr > 0
+     - always
      - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
 

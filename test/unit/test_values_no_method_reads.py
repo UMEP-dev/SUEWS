@@ -153,6 +153,8 @@ NO_NUMBER = {
     "irrigation.h_maintain": (NO_DAY, ALL_DAYS),
     "irrigation.internalwateruse_h": (NO_DAY, ALL_DAYS),
     "irrigation.daywatper.friday": (NO_DAY, ALL_DAYS),
+    # Without plants these move five columns of the debug output and nothing else, so
+    # they count as read; the run does without them, and takes null in place of `.nan`.
     **{
         f"conductance.{field}": (WITHOUT_PLANTS, {})
         for field in (

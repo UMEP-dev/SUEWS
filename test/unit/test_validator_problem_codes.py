@@ -74,7 +74,7 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
             ],
             (f"{_SITE}.no_such_field", "pydantic_model"): [(NAN, "field.unknown")],
             (f"{_SITE}.conductance.g_max", "conductance_parameters_present"): [
-                (None, "field.needed_by_scheme")
+                (None, "field.missing")
             ],
             (f"{_HEAT}.ahprof_24hr.holiday", "pydantic_model"): [
                 (..., "field.needed_by_scheme")

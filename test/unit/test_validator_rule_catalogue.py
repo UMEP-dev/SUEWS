@@ -1458,7 +1458,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "conductance_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="sites[0].properties.conductance.g_max",
         applies_quiet=_QUIET_DEFAULT,

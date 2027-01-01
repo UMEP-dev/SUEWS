@@ -172,7 +172,7 @@ class Conductance(DataModelBase):
     model_config = ConfigDict(
         title="Conductance",
         json_schema_extra={
-            "read_when": read_when(
+            "required_when": read_when(
                 *(gt(land_cover_sfr(name), 0.0) for name in ("evetr", "dectr", "grass"))
             )
         },

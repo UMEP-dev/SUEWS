@@ -148,11 +148,6 @@ def plan(
             for flag in ("FORTRAN_CHANGED", "RUST_CHANGED", "BUILD_CHANGED")
         ),
         pytest.param(
-            {"FORTRAN_CHANGED": "true", "IS_DRAFT": "true"},
-            plan([LINUX], "physics-full", "compiled_or_build_change", NEWEST),
-            id="pr-draft-runs-no-less",
-        ),
-        pytest.param(
             {"PHYSICS_CHANGE": "true"},
             plan([LINUX], "physics-full", "classification_label", NEWEST),
             id="pr-label",
@@ -250,6 +245,28 @@ def test_what_a_run_builds_and_tests(
 
     assert status == 0, log
     assert outputs == expected
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"PYTHON_CHANGED": "true"},
+        {"FORTRAN_CHANGED": "true"},
+        {"PHYSICS_CHANGE": "true"},
+        {"FULL_MATRIX": "true"},
+    ],
+    ids=lambda changes: "-".join(changes).lower() or "other-paths",
+)
+def test_a_draft_is_given_the_tests_of_a_ready_pull_request(
+    run: Any, changes: dict[str, str]
+) -> None:
+    """Leaving draft starts no run, so nothing would make up for a smaller one."""
+    _, draft, _ = run({**changes, "IS_DRAFT": "true"})
+    status, ready, log = run({**changes, "IS_DRAFT": "false"})
+
+    assert status == 0, log
+    assert draft == ready
 
 
 @pytest.mark.parametrize("tier", ci_tiers.PHYSICS_TIERS)

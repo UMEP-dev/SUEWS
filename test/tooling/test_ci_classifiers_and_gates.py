@@ -440,7 +440,7 @@ def test_a_value_that_was_handed_on_comes_before_its_replacement() -> None:
     assert not [chain for chain in chains if "&&" in chain]
 
 
-def test_only_new_code_starts_the_tests_of_a_pull_request() -> None:
+def test_leaving_draft_does_not_repeat_the_tests_of_a_pull_request() -> None:
     """A draft has run what a ready one runs, and a new label alone starts no run."""
     types = workflow(BUILD)["on"]["pull_request"]["types"]
     assert set(types) == {"opened", "synchronize", "reopened"}

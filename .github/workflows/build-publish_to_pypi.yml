@@ -36,8 +36,8 @@ on:
 
   pull_request:
     # ready_for_review is left out: a draft runs the same tests as a ready pull
-    # request, so leaving draft would repeat them on the same commit, and the
-    # merge queue tests the result again anyway.
+    # request, so leaving draft would repeat them on the same commit. A label
+    # added later starts no run: for 0-ci:full-matrix, use "Re-run all jobs".
     types: [opened, synchronize, reopened]
     # No path filters -- branch protection requires this job; detect-changes handles filtering
 

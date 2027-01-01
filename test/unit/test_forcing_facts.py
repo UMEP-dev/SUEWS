@@ -536,10 +536,11 @@ def test_an_example_is_skipped_where_its_own_column_is_not_judged():
     assert judged_as(others, {"forcing.column.rows_outside": 1}) == "fails"
 
 
-def test_a_rule_on_a_file_cannot_give_a_doubt_yet():
-    """What a rule finds in a file stops the run, so a doubt would do so too."""
+def test_a_rule_on_the_rows_of_the_run_cannot_give_a_doubt_yet():
+    """What it finds stops the run, so a doubt would do so too."""
     with pytest.raises(RuleError, match="can only give 'cannot run'"):
-        bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
+        bind_rules([_rule(condition="run.time.rows >= 600", gives="doubt")])
+    assert bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
 
 
 def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):

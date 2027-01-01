@@ -576,10 +576,19 @@ class Rule:
 
     @property
     def shows(self) -> tuple[str, ...]:
-        """The facts about a file that the message alone names."""
+        """What the message alone names: a fact about a file, or a result beside another.
+
+        That is ``usual.most`` where the condition is on ``usual.least``.
+        """
         named = {*self.requires.names, *(n for p in self.applies for n in p.names)}
+        beside = {name.rpartition(".")[0] for name in self.requires.names} - {""}
         shown = dict.fromkeys(_SHOWN.findall(self.message))
-        return tuple(n for n in shown if n.startswith(_OF_A_FILE) and n not in named)
+        return tuple(
+            n
+            for n in shown
+            if n not in named
+            and (n.startswith(_OF_A_FILE) or n.rpartition(".")[0] in beside)
+        )
 
     @cached_property
     def requires(self) -> Condition:

@@ -1147,6 +1147,9 @@ def evaluate_runtime_readiness_for_config(
     records = [period_record]
     if period_record.rule_id == "forcing_data":
         _drop_rule_evaluation_records(phases, ("forcing_data",))
+        # The record that is left counts what was found in the file before, too.
+        told = sum(i.rule_id == "forcing_data" for p in phases for i in p.issues)
+        records = [replace(period_record, issue_count=period_record.issue_count + told)]
         records.append(
             RuleEvaluationRecord(
                 rule_id="run_period", status="blocked", reason="upstream_failed"

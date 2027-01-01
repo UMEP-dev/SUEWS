@@ -1292,6 +1292,8 @@ def _name_places(
 def _validate_single_forcing_file(
     forcing_path: Path, yaml_dir: Path, physics: dict = None,
     document: Mapping | None = None,
+    doubts_out: list | None = None,
+    facts_out: list | None = None,
 ) -> list:
     """
     Validate a single forcing data file.
@@ -1307,6 +1309,10 @@ def _validate_single_forcing_file(
     document : mapping, optional
         The configuration. With ``SUEWS_VALIDATOR=graph`` the rules kept as data then
         decide on the file where they stand beside what ``check_forcing`` says.
+    doubts_out : list of RuleFinding, optional
+        Gets what the rules find that does not stop a run.
+    facts_out : list of dict, optional
+        Gets the facts about the file that the rules were judged on.
 
     Returns
     -------
@@ -1373,7 +1379,11 @@ def _validate_single_forcing_file(
 
                 try:
                     facts = forcing_facts(df_forcing, table, forcing_path, named)
-                    found, issues = decide_on_forcing(issues or [], document, facts)
+                    found, issues = decide_on_forcing(
+                        issues or [], document, facts, doubts_out=doubts_out
+                    )
+                    if facts_out is not None:
+                        facts_out.append(facts)
                 except Exception as e:  # What the function says counts all the same.
                     found = [f"In '{forcing_path.name}': The rules failed: {e}"]
                 # A rule names the file by itself.
@@ -1645,6 +1655,8 @@ def validate_forcing_data(
     *,
     _preloaded_user_data=_MISSING,
     document: Mapping | None = None,
+    doubts_out: list | None = None,
+    facts_out: list | None = None,
 ) -> tuple:
     """
     Validate forcing data file(s) referenced in the user YAML configuration.
@@ -1658,6 +1670,10 @@ def validate_forcing_data(
     document : mapping, optional
         The configuration, for the rules on a forcing file
         (see :func:`_validate_single_forcing_file`).
+    doubts_out : list of RuleFinding, optional
+        Gets what those rules find in the files that does not stop a run.
+    facts_out : list of dict, optional
+        Gets the facts about each file that they were judged on.
 
     Returns
     -------
@@ -1733,7 +1749,12 @@ def validate_forcing_data(
             # Validate all files in the list
             for fpath in forcing_file_path:
                 file_errors = _validate_single_forcing_file(
-                    Path(fpath), yaml_dir, physics=physics, document=document
+                    Path(fpath),
+                    yaml_dir,
+                    physics=physics,
+                    document=document,
+                    doubts_out=doubts_out,
+                    facts_out=facts_out,
                 )
                 forcing_errors.extend(file_errors)
 
@@ -1749,7 +1770,12 @@ def validate_forcing_data(
         forcing_file_paths = forcing_file_path
         yaml_dir = Path(user_yaml_file).parent
         file_errors = _validate_single_forcing_file(
-            Path(forcing_file_path), yaml_dir, physics=physics, document=document
+            Path(forcing_file_path),
+            yaml_dir,
+            physics=physics,
+            document=document,
+            doubts_out=doubts_out,
+            facts_out=facts_out,
         )
         forcing_errors.extend(file_errors)
 
@@ -2366,7 +2392,8 @@ def _issues_from_phase_a_state(
     - ``dimension_errors``: list of ``(path, expected_len, actual_len, nulls_added)``.
     - ``nlayer_limit_errors``: list of ``(path, nlayer_value, error_message)``.
     - ``forcing_errors``: list of plain message strings.
-    - ``forcing_warnings``: list of plain message strings (non-blocking).
+    - ``forcing_warnings``: list of plain message strings (non-blocking), or
+      ``Issue`` where it has a code and a place of its own.
     """
     from .report_schema import (
         Issue,
@@ -2462,6 +2489,9 @@ def _issues_from_phase_a_state(
         ))
 
     for warning_message in forcing_warnings or []:
+        if isinstance(warning_message, Issue):
+            issues.append(warning_message)
+            continue
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_WARNING,

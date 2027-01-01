@@ -380,7 +380,7 @@ def _judge(
     }
     known |= {
         name: "not known" if fact.state == "off" else fact.value
-        for name, a in bound.shows.items()
+        for name, a in here(bound.shows).items()
         for fact in (values.outcome(a),)
     }
     open_: list[str] = []

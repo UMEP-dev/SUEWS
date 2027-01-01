@@ -301,9 +301,9 @@ Mitigate by:
 - Using `git push --force-with-lease` once rather than multiple pushes
 
 A cancelled run lets every job go on whose `if:` is still true, and the new run waits until the old one has ended. So a job that plans, builds, tests or checks never says `always()`; where it must start after a failed or skipped job, it says `!cancelled()`. `always()` is for the label check, the gate, its reports and publishing. [decision: software maintainer, 2027-01-01] [fact: git grep -n "def test_only_the_gate_its_reports_and_publishing_outlive_a_cancelled_run" test/tooling/test_ci_classifiers_and_gates.py]
-(origin: `#3615`, where 71 of 218 pull-request runs were replaced and the new run waited up to 29 minutes; recognised from an `if:` in a diff of the workflow or one it calls.)
+(origin: `#3615`, where 71 of 218 pull-request runs were replaced and the new run waited up to 29 minutes; recognised from the `if:` of a job, not of a step, in a diff of the workflow or one it calls.)
 
-The nightly and every manual run on `master` share one concurrency group, so a manual run started on `master` during the nightly ends the nightly, its TestPyPI upload included. [fact: git grep -n "github.event.pull_request.number || github.ref" .github/workflows/build-publish_to_pypi.yml]
+The nightly and every manual run on `master` share one concurrency group, so a manual run started on `master` while the nightly still tests ends the nightly, which then uploads nothing to TestPyPI. [fact: git grep -n "github.event.pull_request.number || github.ref" .github/workflows/build-publish_to_pypi.yml]
 
 ---
 
@@ -433,7 +433,7 @@ So leaving draft starts no build run: a pull request that is green as a draft
 enters the merge queue on that result. [decision: software maintainer, 2027-01-01] [fact: git grep -n "def test_leaving_draft_does_not_repeat_the_tests_of_a_pull_request" test/tooling/test_ci_classifiers_and_gates.py]
 A `0-ci:full-matrix` label added later takes effect with "Re-run all jobs" or a
 push. After changing the base branch, push or reopen the pull request, because a
-re-run tests the old merge commit. No check reports that either was missed. [procedure: Principle 1]
+re-run tests the old merge commit. No check reports that either was missed. [procedure: Principle 1] [fact: git grep -n "types: .opened, synchronize, reopened.$" .github/workflows/build-publish_to_pypi.yml]
 
 What a run of a pull request builds and tests:
 
@@ -443,7 +443,7 @@ What a run of a pull request builds and tests:
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
   (`physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
-  (`tooling`, `unit`, and `native` run their full ready suites, and so does
+  (`tooling`, `unit`, and `native` run their full pull-request suites, and so does
   `os_compat` where the matrix has a non-Linux platform;
   `physics` runs smoke + exact sample-output check). [fact: git grep -n "TIER=physics-core" .github/scripts/determine-matrix.sh]
 - **`0-physics:change` / `0-numerics:change` label override (gh#1576):** forces

@@ -1,7 +1,9 @@
 """Utilities for handling SUEWS missing values."""
 
-import pandas as pd
+from typing import Any
+
 import numpy as np
+import pandas as pd
 
 # SUEWS missing value indicator emitted by SuPy / forcing IO.
 SUEWS_MISSING = -999.0
@@ -13,11 +15,8 @@ SUEWS_MISSING = -999.0
 # genuine physical values such as Tair = -60 C or LAI = 0.
 SUEWS_MISSING_THRESHOLD = -900.0
 
-#: The types of a column that count as numbers, if they hold booleans, integers or
-#: floats. Every other type is refused, also one that could be turned into numbers.
-_TYPES_OF_NUMBERS = (
-    np.dtype,
-    pd.ArrowDtype,
+#: The nullable types of pandas that count as numbers.
+_NULLABLE = (
     pd.BooleanDtype,
     pd.Int8Dtype,
     pd.Int16Dtype,
@@ -30,6 +29,25 @@ _TYPES_OF_NUMBERS = (
     pd.Float32Dtype,
     pd.Float64Dtype,
 )
+
+
+def _holds_numbers(dtype: Any) -> bool:
+    """Return whether a column of this type holds booleans, integers or floats.
+
+    Every other type is refused, also one that could be turned into numbers.
+    """
+    if isinstance(dtype, pd.ArrowDtype):
+        # Not by the numpy type it names: an Arrow type of a user can name any.
+        from pyarrow import types  # ruff: ignore[import-outside-top-level]
+
+        held = dtype.pyarrow_dtype
+        return any(
+            is_one(held)
+            for is_one in (types.is_boolean, types.is_integer, types.is_floating)
+        )
+    if isinstance(dtype, np.dtype):
+        return dtype.kind in "biuf"
+    return isinstance(dtype, _NULLABLE)
 
 
 def as_floats(column: pd.Series) -> pd.Series:
@@ -50,12 +68,12 @@ def as_floats(column: pd.Series) -> pd.Series:
         one of type ``object``, whatever it holds.
     """
     dtype = column.dtype
-    held = getattr(dtype, "numpy_dtype", dtype)
-    if not isinstance(dtype, _TYPES_OF_NUMBERS) or held.kind not in "biuf":
+    if not _holds_numbers(dtype):
         raise TypeError(
             f"forcing column '{column.name}' is of type '{dtype}'. Store it as a plain "
             "column of whole numbers or floats"
         )
+    held = getattr(dtype, "numpy_dtype", dtype)
     numbers = column.to_numpy(
         dtype=held if held.kind == "f" else float, na_value=np.nan
     )

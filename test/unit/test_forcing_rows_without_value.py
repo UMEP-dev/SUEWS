@@ -100,12 +100,14 @@ def test_an_observation_that_a_method_needs_may_not_be_missing(
         validate_forcing_columns_against_physics(empty, physics)
 
 
-@pytest.mark.parametrize("dtype", ["float32", "Float32"])
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "float[pyarrow]"])
 @pytest.mark.parametrize("column", WITH_LIMITS)
 def test_a_limit_counts_in_the_precision_of_the_column(
     day: pd.DataFrame, column: str, dtype: str
 ) -> None:
     """0.01 in a column of single precision is the limit, not a little less."""
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
     low, high, _ = FORCING_REGISTRY.runtime_validation_ranges[column]
     for limit, beyond in ((low, -np.inf), (high, np.inf)):
         if limit is None:
@@ -170,6 +172,24 @@ def test_only_the_types_named_count_as_numbers() -> None:
         as_floats(sparse)
     with pytest.raises(TypeError, match="'rain' is of type 'label'"):
         as_floats(SimpleNamespace(name="rain", dtype=_Label()))
+
+
+def test_an_arrow_type_counts_by_what_it_is_stored_as(year: pd.DataFrame) -> None:
+    """It can name the type float64 and hold -999.000000000000001."""
+    arrow = pytest.importorskip("pyarrow")
+
+    class Exact(arrow.ExtensionType):
+        def __init__(self) -> None:
+            super().__init__(arrow.decimal128(24, 18), "exact")
+
+        def __arrow_ext_serialize__(self) -> bytes:  # ruff: ignore[bad-dunder-method-name]
+            return b""
+
+        def to_pandas_dtype(self) -> Any:  # ruff: ignore[unused-self]
+            return np.float64
+
+    with pytest.raises(TypeError, match="'Wuh' is of type"):
+        as_floats(SimpleNamespace(name="Wuh", dtype=pd.ArrowDtype(Exact())))
 
 
 def test_an_empty_row_of_a_sparse_column_is_not_taken_for_zero(
@@ -293,7 +313,8 @@ def test_every_check_finds_that_rain_is_missing(
     assert check_forcing(day) is None
     assert SUEWSForcing(day).validate(physics).is_valid
     issues = simulation.check_readiness(mode="public").issues
-    assert "forcing.run_period" not in {issue.code for issue in issues}
+    codes = {issue.code for issue in issues}
+    assert not codes & {"forcing.run_period", "forcing.invalid"}
 
     day.loc[HOUR, "rain"] = np.nan if mark is pd.NA and dtype == "float64" else mark
     assert "[14]" in check_forcing(day)[0]

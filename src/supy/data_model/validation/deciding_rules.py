@@ -15,7 +15,8 @@ ask for that. Loading does not, as it takes a configuration that is still being 
 in.
 
 What stands in a forcing file is judged where the file is read, for each file by itself
-(:func:`decide_on_file`).
+(:func:`decide_on_forcing`). Whether the forcing covers the run is judged once all files
+are in order, and what the chosen options need of it on the rows that the run takes.
 
 ``suews validate`` judges a file once (:func:`judging_once`), and once more after it was
 corrected. The model that it builds on the way is not judged again, and the functions
@@ -57,7 +58,7 @@ __all__ = [
     "Beside",
     "DecidingRules",
     "Told",
-    "decide_on_file",
+    "decide_on_forcing",
     "is_told",
     "judge_rules",
     "judged_once",
@@ -133,7 +134,19 @@ _FORCING_LIMITS = Beside(
     "forcing.invalid",
 )
 
+_RUN_PERIOD = Beside(
+    "forcing_data", r"^Forcing does not cover model\.control\.", "forcing.invalid"
+)
+
 STANDS_BESIDE: Mapping[str, Beside] = {
+    "forcing_starts_with_the_run": _RUN_PERIOD,
+    "forcing_ends_with_the_run": _RUN_PERIOD,
+    "observation_in_every_row_of_the_run": Beside(
+        "run_period",
+        r"^forcing column '\w+' (must contain valid data|is required) when",
+        "forcing.run_period",
+    ),
+    "forcing_value_is_finite": _FORCING_LIMITS,
     "forcing_value_within_limits": _FORCING_LIMITS,
     "forcing_driver_in_every_row": _FORCING_LIMITS,
     "roughness_length_below_displacement": Beside(
@@ -1018,16 +1031,18 @@ def _report_on(subject: SUEWSConfig | Mapping[str, Any]) -> Report:
     return report
 
 
-def decide_on_file(
+def decide_on_forcing(
     said: Sequence[str], document: Mapping[str, Any], facts: Mapping[str, Any]
 ) -> tuple[list[str], list[str]]:
-    """Return what the rules find in one forcing file, and what of *said* still counts.
+    """Return what the rules find in the forcing, and what of *said* still counts.
 
-    *said* are the texts of a function about the file. The rules on a file are judged on
-    its *facts*, with the *document* beside them. A text stays unless all rules with
-    its words were judged for its column, so that a rule on one subject or column leaves
-    what is said of all others.
+    *said* are the texts of a function about one file, or about the rows of the run. The
+    rules are judged on the *facts* about the same, with the *document* beside them. A
+    text stays unless all rules with its words were judged for its column, so that a rule
+    on one subject or column leaves what is said of all others.
     """
+    from ..forcing import FORCING_REGISTRY  # ruff: ignore[import-outside-top-level]
+    from .forcing_facts import RUN  # ruff: ignore[import-outside-top-level]
     from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
     from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
@@ -1038,14 +1053,18 @@ def decide_on_file(
     for bound in rules:
         name, column = bound.rule.name, bound.column
         if name in STANDS_BESIDE:
-            about = STANDS_BESIDE[name].words, column
+            called = column
+            if column and RUN in bound.is_about:
+                # The function speaks of the one for all surfaces there.
+                called = FORCING_REGISTRY.by_file_name(column).fallback or column
+            about = STANDS_BESIDE[name].words, called
             beside.setdefault(about, []).append((name, column) in judged)
     settled = [about for about, were_judged in beside.items() if all(were_judged)]
 
     def is_settled(text: str) -> bool:
         return any(
             says(text, words)
-            and (column is None or f"`{column}`".casefold() in text.casefold())
+            and (column is None or re.search(rf"(?i)[`']{column}[`']", text))
             for words, column in settled
         )
 

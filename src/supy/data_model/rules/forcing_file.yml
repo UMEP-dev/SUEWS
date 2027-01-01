@@ -1,11 +1,27 @@
 # Rules on what stands in the forcing file. Each is judged for one file at a time. A file
 # that lacks a needed column, or whose times have gaps or are out of order, is refused
 # where it is read and does not come here.
+- name: forcing_value_is_finite
+  condition: forcing.column.rows_not_finite <= 0
+  message: >-
+    In {forcing.file.name}, column {forcing.column.name} has values that are infinite or
+    no number. Rows: {forcing.column.rows_not_finite}, first line:
+    {forcing.column.line_not_finite}. Correct them. Minus infinity counts as a missing
+    value instead, except in observed water use.
+  gives: cannot run
+  source: >-
+    No paper. The model cannot calculate with them. Minus infinity is a missing value, as
+    any value of -900 or less is. Only observed water use has one exact mark, -999
+  passes:
+  - forcing.column.rows_not_finite: 0
+  fails:
+  - {forcing.column.rows_not_finite: 1, forcing.column.line_not_finite: 9}
+
 - name: forcing_value_within_limits
   condition: forcing.column.rows_outside <= 0
   message: >-
-    In {forcing.file.name}, column {forcing.column.name} has values that are infinite or
-    outside its limits ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, first line:
+    In {forcing.file.name}, column {forcing.column.name} has values outside its limits
+    ({forcing.column.limits}). Rows: {forcing.column.rows_outside}, first line:
     {forcing.column.line_outside}. The values of the column go from
     {forcing.column.smallest} to {forcing.column.largest}. Correct them. They may be in
     another unit.

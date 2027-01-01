@@ -26,6 +26,7 @@ import yaml
 from ..._env import _user_warning_stacklevel
 from ...constants import SEC_PER_DAY
 from ..output.contract import PROVISIONAL_OUTPUT_GROUPS
+from .forcing_uses import needs_of_options
 from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     STEBBS_PHYSICS_ENUM_FIELDS,
@@ -70,6 +71,7 @@ from .type import (
     resolve_storage_heat_code,
     serialise_relaxed_ref_value,
 )
+from .value_use import ValueUse
 
 
 def _enum_description(enum_class: type[Enum]) -> str:
@@ -1287,6 +1289,8 @@ class ModelPhysics(DataModelBase):
     """
 
     model_config = ConfigDict(title="Physics Methods", validate_assignment=True)
+
+    value_uses: ClassVar[tuple[ValueUse, ...]] = needs_of_options()
 
     _EHC_IMPLICIT_FIELDS: ClassVar[tuple[str, ...]] = (
         "control_ehc_stability",

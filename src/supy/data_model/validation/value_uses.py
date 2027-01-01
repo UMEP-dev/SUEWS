@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from functools import cache
 from importlib import import_module
@@ -23,13 +23,14 @@ from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
+from ..._run_period import read_bound
 from ..core.model import REQUIRED_PHYSICS_OPTIONS
 from ..core.profile import HourlyProfile, TenMinuteProfile
 from ..core.provenance import _same_physical_value
 from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
 from ..core.value_use import SAVED, WRITTEN, Each, ValueUse
-from .forcing_facts import FORCING_FILE, fact_names
+from .forcing_facts import FORCING_FILE, PLACES_OF_FACTS, fact_names
 from .read_conditions import (
     ALWAYS,
     Condition,
@@ -539,10 +540,16 @@ class RunValues:
         return self._outcomes[address]
 
     def _of_a_file(self, name: str) -> Outcome:
-        """Return a fact about a file. Its place is where the file is named."""
+        """Return a fact about a file. Its place is where the configuration names it.
+
+        One that is not there is no fault: a column without gaps has no first one, and
+        the check of the period knows the times of the run only. All facts about the run
+        come together where its observations are checked (``readiness``).
+        """
         if name not in self.files:
             return Outcome("off")
-        return Outcome("value", self.files[name], (FORCING_FILE,))
+        place = PLACES_OF_FACTS.get(name, FORCING_FILE)
+        return Outcome("value", self.files[name], (place,))
 
     def _not_read(self, segments: tuple[str, ...]) -> Outcome | None:
         """Return the outcome of a field that the run does not read, else None.
@@ -676,12 +683,18 @@ class RunValues:
         return self._given(address, segments)
 
     def _time(self, address: str, segments: tuple[str, ...]) -> Outcome:
-        """Return the start or the end of the run as a time without its zone."""
-        try:
-            time = datetime.fromisoformat(str(self.written(address)[1]))
-        except ValueError:
-            return self._given(address, segments)
-        return Outcome("value", time.replace(tzinfo=None))
+        """Return the start or the end of the run as a time without its zone.
+
+        It is read as the run reads it, in any spelling that the run takes.
+        """
+        _, held = self.written(address)
+        if isinstance(held, (str, date)):
+            try:
+                time = read_bound(held, address)
+            except ValueError:
+                return self._given(address, segments)
+            return Outcome("value", time.tz_localize(None))
+        return self._given(address, segments)
 
     def as_written(self, address: str) -> Outcome:
         """Return the number that the file gives, whether or not the run uses it.

@@ -35,6 +35,7 @@ SOURCE = Path(__file__).parents[2] / "src" / "supy"
 NAMED_ELSEWHERE = (
     "buildings",
     "forcing_file",
+    "forcing_of_the_run",
     "layer_geometry",
     "soil",
     "spartacus",

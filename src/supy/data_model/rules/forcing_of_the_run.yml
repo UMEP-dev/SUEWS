@@ -1,0 +1,56 @@
+# Rules on the rows of the forcing that the run takes, against the configuration. They are
+# judged after the files were read, joined and brought to the time step of the model, so a
+# gap that is filled on the way counts as filled.
+- name: forcing_starts_with_the_run
+  condition: run.time.first <= run.time.first_needed
+  message: >-
+    The run needs forcing from {run.time.first_needed} on, but the first row of the
+    forcing is that of {run.time.first}. Give forcing for the whole run, or a later
+    model.control.start_time. Check the years if the two do not overlap. The time of a
+    row is the end of its interval (see 'Timestamp convention' in the SUEWS
+    documentation).
+  gives: cannot run
+  source: No paper. required_rows in supy/_run_period.py says which rows a run needs
+  passes:
+  - {run.time.first: '2012-01-01 00:05:00', run.time.first_needed: '2012-01-01 00:05:00'}
+  fails:
+  - {run.time.first: '2012-01-01 00:05:00', run.time.first_needed: '2011-12-31 00:05:00'}
+  - {model.control.start_time: '2011-12-31'}
+
+- name: forcing_ends_with_the_run
+  condition: run.time.last >= run.time.last_needed
+  message: >-
+    The run needs forcing up to {run.time.last_needed}, but the last row of the forcing
+    is that of {run.time.last}. Give forcing for the whole run, or an earlier
+    model.control.end_time. Check the years if the two do not overlap. The time of a row
+    is the end of its interval, so a day ends with the row of midnight (see 'Timestamp
+    convention' in the SUEWS documentation).
+  gives: cannot run
+  source: No paper. required_rows in supy/_run_period.py says which rows a run needs
+  passes:
+  - {run.time.last: '2013-01-01 00:00:00', run.time.last_needed: '2013-01-01 00:00:00'}
+  fails:
+  - {run.time.last: '2012-07-01 00:00:00', run.time.last_needed: '2013-01-01 00:00:00'}
+  - {model.control.end_time: '2013-01-01'}
+
+- name: observation_in_every_row_of_the_run
+  condition: run.observation.rows_missing <= 0
+  when: model.physics.needs.observation > 0
+  message: >-
+    {model.physics.needs.observation} needs a value of '{run.observation.name}' in every
+    row of the run. Rows without one: {run.observation.rows_missing} of {run.time.rows},
+    the first at {run.observation.first_missing} and the last at
+    {run.observation.last_missing}. First and last row with a value:
+    {run.observation.where_values}. Fill the gaps in the forcing, begin and end the run
+    where there are values, or choose another option.
+  gives: cannot run
+  source: No paper. requirement_rules in supy/data_model/forcing/variables.py
+  passes:
+  - {net_radiation: observed, run.qn.rows_missing: 0}
+  - {leaf_area_index: observed, run.lai_evetr.rows_missing: 0, run.lai_dectr.rows_missing: 0, run.lai_grass.rows_missing: 0}
+  fails:
+  - {net_radiation: observed, run.qn.rows_missing: 3, run.time.rows: 105408}
+  - {leaf_area_index: observed, run.lai_evetr.rows_missing: 0, run.lai_dectr.rows_missing: 12, run.lai_grass.rows_missing: 0}
+  - {snow: enabled, net_radiation: observed, run.snow.rows_missing: 1, run.qn.rows_missing: 0}
+  skips:
+  - {run.qn.rows_missing: 3}

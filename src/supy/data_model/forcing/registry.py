@@ -352,6 +352,21 @@ class ForcingRegistry(BaseModel):
         return {name: tuple(columns) for name, columns in grouped.items()}
 
     @property
+    def asked_for(self) -> dict[str, tuple[RequirementRule, ...]]:
+        """The rules that ask for each column, by its name.
+
+        A rule on a column that can also be given for each surface asks for each of
+        these. Where the forcing has none of its own, the one for all stands for it.
+        """
+        per_surface = self.per_landcover_columns
+        found: dict[str, tuple[RequirementRule, ...]] = {}
+        for rule in self.requirement_rules:
+            for name in rule.alternatives[0]:
+                for column in per_surface.get(name.casefold(), (name,)):
+                    found[column] = (*found.get(column, ()), rule)
+        return found
+
+    @property
     def current_requirements(self) -> dict[tuple[str, int], frozenset[str]]:
         """Project current physics selectors onto their bulk compatibility path."""
         projected: dict[tuple[str, int], frozenset[str]] = {}

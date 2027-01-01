@@ -41,7 +41,7 @@ from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ..applicability import flatten_valid_selectors
-from ..deciding_rules import decide_on_file, rules_decide
+from ..deciding_rules import decide_on_forcing, rules_decide
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
     TEN_MINUTE_PROFILE_ALIAS_GROUPS,
@@ -1373,7 +1373,7 @@ def _validate_single_forcing_file(
 
                 try:
                     facts = forcing_facts(df_forcing, table, forcing_path, named)
-                    found, issues = decide_on_file(issues or [], document, facts)
+                    found, issues = decide_on_forcing(issues or [], document, facts)
                 except Exception as e:  # What the function says counts all the same.
                     found = [f"In '{forcing_path.name}': The rules failed: {e}"]
                 # A rule names the file by itself.
@@ -1544,7 +1544,12 @@ def forcing_date_bounds(
     return index[0].strftime("%Y-%m-%d"), index[-1].strftime("%Y-%m-%d")
 
 
-def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> list:
+def check_forcing_period(
+    control: dict,
+    forcing_file_path,
+    yaml_dir: Path,
+    document: Mapping | None = None,
+) -> list:
     """
     Check that the forcing covers ``model.control.start_time`` / ``end_time``.
 
@@ -1561,12 +1566,16 @@ def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> li
         The forcing file entry, already unwrapped from any RefValue.
     yaml_dir : Path
         Directory used to resolve relative forcing paths.
+    document : mapping, optional
+        The configuration. With ``SUEWS_VALIDATOR=graph`` the rules kept as data then
+        say whether the forcing covers the period.
 
     Returns
     -------
     list of str
         One error message when the forcing does not cover the period, an empty
-        list otherwise (including when neither bound is set).
+        list otherwise (including when neither bound is set). The rules give one for
+        each end of the run.
     """
     start_time = _unwrap_ref(control.get("start_time"))
     end_time = _unwrap_ref(control.get("end_time"))
@@ -1593,12 +1602,24 @@ def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> li
             f"model.control.start_time/end_time: {str(e)}"
         ]
 
-    if problem is None:
-        return []
-    return [
-        "Forcing does not cover model.control.start_time/end_time: "
-        f"{problem}. Supply forcing covering the period or change start_time/end_time."
-    ]
+    said = []
+    if problem is not None:
+        said = [
+            "Forcing does not cover model.control.start_time/end_time: "
+            f"{problem}. Supply forcing covering the period or change "
+            "start_time/end_time."
+        ]
+    if document is None or not rules_decide():
+        return said
+    from ..forcing_facts import run_times  # ruff: ignore[import-outside-top-level]
+
+    try:
+        found, said = decide_on_forcing(
+            said, document, run_times(period, index, tstep)
+        )
+    except Exception as e:  # What the function says counts all the same.
+        found = [f"The rules failed: {e}"]
+    return [*found, *said]
 
 
 def _drop_repeated_convert_hint(migration_errors: list, forcing_errors: list) -> list:
@@ -1718,7 +1739,9 @@ def validate_forcing_data(
 
             if not forcing_errors:
                 forcing_errors.extend(
-                    check_forcing_period(control, forcing_file_path, yaml_dir)
+                    check_forcing_period(
+                        control, forcing_file_path, yaml_dir, document
+                    )
                 )
             return forcing_errors, forcing_file_paths
 
@@ -1732,7 +1755,7 @@ def validate_forcing_data(
 
         if not forcing_errors:
             forcing_errors.extend(
-                check_forcing_period(control, forcing_file_path, yaml_dir)
+                check_forcing_period(control, forcing_file_path, yaml_dir, document)
             )
         return forcing_errors, forcing_file_paths
 

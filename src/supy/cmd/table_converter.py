@@ -54,6 +54,9 @@ except ImportError:
         "- ``RunControl.nml`` / ``.nml``: legacy SUEWS table set\n"
         "- ``.csv`` / ``.pkl``: df_state snapshot\n"
         "- ``.yml`` / ``.yaml``: older-release YAML (cross-release upgrade)\n\n"
+        "An input with observed water use, or a YAML with observed soil moisture, "
+        "converts together with its forcing: add --forcing, --forcing-output and "
+        "--manifest.\n\n"
         "For YAML with a missing or reused schema label, conversion requires "
         "a unique match against released inputs. Use -f <release tag> to override."
     ),
@@ -96,7 +99,7 @@ except ImportError:
     "debug_dir",
     help=(
         "Optional directory to keep intermediate conversion files for "
-        "debugging table/df_state runs. Ignored for YAML upgrades."
+        "debugging table/df_state runs. Ignored for YAML upgrades and with --forcing."
     ),
     type=click.Path(),
     required=False,
@@ -109,7 +112,7 @@ except ImportError:
     default=False,
     help=(
         "Disable automatic profile validation and creation of missing profiles "
-        "(table/df_state paths only)."
+        "(table/df_state paths only; ignored with --forcing)."
     ),
 )
 @click.option(
@@ -121,7 +124,7 @@ except ImportError:
     help="Output format. 'json' emits the standard SUEWS envelope on stdout.",
 )
 @click.option("--json", "json_output", is_flag=True, help="Shorthand for --format json.")
-@click.option("--forcing", type=click.Path(exists=True, dir_okay=False), help="Legacy forcing table for coordinated soil conversion.")
+@click.option("--forcing", type=click.Path(exists=True, dir_okay=False), help="Legacy forcing table to convert together with the configuration: observed soil moisture (xsmd) and observed water use (Wuh, m3 to mm).")
 @click.option("--forcing-output", type=click.Path(dir_okay=False), help="New canonical forcing table.")
 @click.option("--manifest", type=click.Path(dir_okay=False), help="New JSON conversion manifest.")
 @click.option("--source-contract", type=click.Choice(["1.0.0", "1.1.0", "1.2.0", "2.0.0"]), help="Forcing contract of a positional (headerless) forcing file; 1.0.0-1.2.0 carry legacy xsmd, 2.0.0 carries sm.")
@@ -213,7 +216,8 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                 "configuration together with its forcing, e.g. 'suews convert -i "
                 "config.yml -o new/config.yml --forcing forcing.txt --forcing-output "
                 "new/forcing.txt --manifest new/conversion.json --layer-top 0 "
-                "--layer-depth <metres>'."
+                "--layer-depth <metres>'. Observed water use (Wuh) converts in the "
+                "same way, without the layer options."
             )
         click.echo(ctx.get_help())
         sys.exit(0 if (input_file is None and output_file is None) else 2)
@@ -250,7 +254,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         click.echo(json.dumps(report, indent=2, ensure_ascii=True))
         ctx.exit(2 if report["errors"] else 0)
     if dry_run or any(x is not None for x in (forcing_output, manifest, source_contract, source_unit, layer_top, layer_depth)) or legacy_depth_is_thickness or drop_legacy:
-        raise click.UsageError("Soil conversion options require --forcing.")
+        raise click.UsageError("Paired conversion options require --forcing.")
 
     # Detect input type from file
     try:

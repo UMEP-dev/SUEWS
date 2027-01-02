@@ -22,6 +22,19 @@ pytestmark = [pytest.mark.native, pytest.mark.contract("C-MIGRATE")]
 from conftest import run_cli_command
 
 
+def _paired_forcing(input_file: Path, folder: Path) -> list[str]:
+    """Return the options that convert the forcing with the tables.
+
+    These fixtures set ``WaterUseMethod=1``, whose ``Wuh`` was in m3, so they
+    convert only together with their forcing.
+    """
+    return [
+        "--forcing", str(input_file.parent / "Input" / "test_2017_data_15.txt"),
+        "--forcing-output", str(folder / "forcing.txt"),
+        "--manifest", str(folder / "manifest.json"),
+    ]
+
+
 def _force_modelled_water_use(yaml_path: Path) -> None:
     """Override ``model.physics.water_use`` to MODELLED (0) in-place.
 
@@ -146,7 +159,8 @@ class TestCLIConversion:
 
             # Convert NML → YAML (in-process)
             result = self.run_suews_convert(
-                cli_runner, "-i", str(input_file), "-o", str(output_file)
+                cli_runner, "-i", str(input_file), "-o", str(output_file),
+                *_paired_forcing(input_file, Path(tmpdir)),
             )
             assert result.returncode == 0, f"Conversion failed: {result.stderr}"
             assert output_file.exists()
@@ -215,7 +229,8 @@ class TestCLIConversion:
 
             # Convert NML → YAML (in-process, auto-detects version)
             result = self.run_suews_convert(
-                cli_runner, "-i", str(input_file), "-o", str(output_file)
+                cli_runner, "-i", str(input_file), "-o", str(output_file),
+                *_paired_forcing(input_file, Path(tmpdir)),
             )
             assert result.returncode == 0, f"Conversion failed: {result.stderr}"
             assert output_file.exists()

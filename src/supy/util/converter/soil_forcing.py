@@ -1,6 +1,8 @@
-"""Transactional legacy soil-observation file conversion.
+"""Transactional conversion of a configuration together with its forcing.
 
-The YAML upgrade owner supplies migration handlers; this module owns the paired
+Covers the two forcing columns whose meaning changed between releases:
+observed soil moisture (``xsmd``) and observed water use (``Wuh``). The YAML
+upgrade owner supplies migration handlers; this module owns the paired
 file operation. No numerical simulation or reference refresh is performed.
 """
 
@@ -8,14 +10,17 @@ file operation. No numerical simulation or reference refresh is performed.
 # ruff: file-ignore[non-pep604-annotation-optional]
 
 from copy import deepcopy
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Optional
 import warnings
 
+import click
 import numpy as np
 import pandas as pd
 from pydantic import ValidationError
@@ -30,6 +35,13 @@ from .._forcing import (
     convert_observed_soil_moisture,
     soil_moisture_to_content,
 )
+from .water_use_forcing import (
+    WaterUseDepths,
+    convert_water_use_table,
+    depths_from_document,
+    depths_from_state,
+    state_observes_water_use,
+)
 from .yaml_upgrade import (
     CURRENT_SCHEMA_VERSION,
     SoilMigrationContext,
@@ -41,6 +53,8 @@ from .yaml_upgrade import (
     _soil_raw,
     collect_profile_advisories,
     is_invalid_yaml_error,
+    observes_water_use,
+    reads_water_use_volume,
     resolve_document_schema,
 )
 
@@ -78,8 +92,10 @@ COLUMNS = [
 ]
 
 
-def _read_table(text: str, source_contract: Optional[str]):
-    """Retain every token and separator outside the soil column."""
+def _read_table(
+    text: str, source_contract: Optional[str], *, soil_required: bool = True
+):
+    """Retain every token and separator outside the converted columns."""
     lines = text.splitlines(keepends=True)
     nonempty = [i for i, line in enumerate(lines) if line.strip()]
     if not nonempty:
@@ -104,11 +120,12 @@ def _read_table(text: str, source_contract: Optional[str]):
             header[19] = "xsmd"
     if "sm" in header and "xsmd" in header:
         raise YamlUpgradeError(CONFLICT)
-    if len(header) != len(set(header)) or not ({"sm", "xsmd"} & set(header)):
+    soil = next((name for name in ("sm", "xsmd") if name in header), None)
+    if len(header) != len(set(header)) or (soil_required and soil is None):
         raise YamlUpgradeError(
             "Forcing requires exactly one named sm or legacy xsmd column."
         )
-    if source_contract and (("sm" in header) != (source_contract == "2.0.0")):
+    if source_contract and soil and (("sm" in header) != (source_contract == "2.0.0")):
         expected = "sm" if source_contract == "2.0.0" else "xsmd"
         found = "sm" if "sm" in header else "xsmd"
         raise YamlUpgradeError(
@@ -125,7 +142,7 @@ def _read_table(text: str, source_contract: Optional[str]):
         raise YamlUpgradeError("Forcing requires time columns iy, id, it and imin.")
     # Only the time and soil fields belong to this conversion. Extra columns
     # may carry textual quality flags and must survive without interpretation.
-    for name in ("iy", "id", "it", "imin", "sm" if "sm" in header else "xsmd"):
+    for name in filter(None, ("iy", "id", "it", "imin", soil)):
         frame[name] = pd.to_numeric(
             frame[name].replace(["NaN", "nan", "NAN"], np.nan), errors="raise"
         )
@@ -250,23 +267,43 @@ def _prepare(  # ruff: ignore[too-many-statements]
     layer_depth,
     legacy_depth_is_thickness,
     drop_legacy,
+    table_depths=None,
 ):
+    """Migrate a configuration and rewrite its forcing text.
+
+    ``source_schema`` is None for a configuration built from tables or an older
+    df_state. It is in the current layout already, so only its forcing changes;
+    ``table_depths`` then holds the ``Wuh`` depths if water use is observed.
+    """
     # The migration owner checks the document (one spelling per field) before
     # anything reads it; the soil decisions below read the checked document
     # and give the handlers their context.
     lines = frame = names = method = original_method = None
     legacy, changes, parameters, context = False, [], [], None
+    from_tables = source_schema is None
+    water_use = water_use_warnings = None
 
     def plan(checked_cfg):  # ruff: ignore[too-many-branches, too-many-locals, too-many-statements]
         nonlocal lines, frame, names, method, original_method, source_unit
-        nonlocal legacy, changes, parameters, context
-        lines, header_line, rows, header, frame = _read_table(text, source_contract)
+        nonlocal legacy, changes, parameters, context, water_use, water_use_warnings
         physics = _raw_physics(checked_cfg)
+        if from_tables:
+            water_use = table_depths
+        elif reads_water_use_volume(source_schema) and observes_water_use(checked_cfg):
+            water_use = depths_from_document(checked_cfg)
         names = _soil_selector_names(physics)
         method = _soil_method(physics[names[0]]) if names else 0
-        canonical = not _predates_observed_soil_layers(source_schema)
+        table = _read_table(
+            text, source_contract, soil_required=water_use is None or method != 0
+        )
+        changes, context, parameters, water_use_warnings = [], None, [], []
+        if water_use is not None:
+            table, changes, water_use_warnings = convert_water_use_table(
+                table, water_use, _replace_token
+            )
+        lines, header_line, rows, header, frame = table
+        canonical = not from_tables and not _predates_observed_soil_layers(source_schema)
         legacy = "xsmd" in header
-        changes, context, parameters = [], None, []
         original_method = method
         if drop_legacy and (method != 0 or not legacy):
             raise YamlUpgradeError(
@@ -374,10 +411,14 @@ def _prepare(  # ruff: ignore[too-many-statements]
     # Validate the paired result below so dry runs and writes both get
     # the soil converter's field-specific ValidationError diagnostics.
     with collect_profile_advisories() as notices:
-        result = _migrate_resolved_document(
-            cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
-            validate_output=False,
-        )
+        if from_tables:
+            plan(cfg)
+            result = cfg
+        else:
+            result = _migrate_resolved_document(
+                cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
+                validate_output=False, water_use_converted=True,
+            )
     if context is not None:
         changes.extend(context.notes)
     result["schema_version"] = CURRENT_SCHEMA_VERSION
@@ -409,7 +450,10 @@ def _prepare(  # ruff: ignore[too-many-statements]
             if legacy
             else [],
             "changes": changes,
-            "warnings": [*notices, *(str(w.message) for w in caught)],
+            **({} if water_use is None else {"water_use": water_use.report}),
+            "warnings": [
+                *water_use_warnings, *notices, *(str(w.message) for w in caught)
+            ],
             "layer_bounds": {
                 str(i): [layer_top, layer_depth] for i in range(len(parameters))
             },
@@ -418,6 +462,76 @@ def _prepare(  # ruff: ignore[too-many-statements]
             "legacy_depth_scale": 0.001 if legacy_depth_is_thickness else None,
         },
     )
+
+
+@dataclass(frozen=True)
+class _SourceConfiguration:
+    """A configuration read for conversion, and what it was read from."""
+
+    document: dict
+    # None when built from tables or a df_state, which are current already.
+    schema: Optional[str]
+    label: str
+    water_use: Optional[WaterUseDepths] = None
+    warnings: list = field(default_factory=list)
+
+
+def _read_configuration(
+    input_path: Path, payload: bytes, output_path: Path, from_ver: Optional[str]
+) -> _SourceConfiguration:
+    """Read a YAML, or build the configuration of tables or an older df_state."""
+    if input_path.suffix.lower() not in {".nml", ".csv", ".pkl", ".pickle"}:
+        raw = _load_detached(payload)
+        _soil_selector_names(_raw_physics(raw))
+        schema = resolve_document_schema(raw, from_ver)
+        return _SourceConfiguration(raw, schema, schema)
+
+    from .table import detect_table_version  # ruff: ignore[import-outside-top-level]
+    from .yaml import (  # ruff: ignore[import-outside-top-level]
+        _build_configuration,
+        _resolve_canonical_runcontrol,
+    )
+
+    tables = input_path.suffix.lower() == ".nml"
+    try:
+        if tables:
+            input_path = _resolve_canonical_runcontrol(input_path)
+            from_ver = from_ver or detect_table_version(input_path.parent)
+        built = _build_configuration(
+            str(input_path), str(output_path), from_ver if tables else None
+        )
+    except click.ClickException as exc:
+        raise YamlUpgradeError(exc.message) from exc
+    if not built.wuh_in_m3:
+        raise YamlUpgradeError(
+            "This df_state was written after Wuh changed to mm, so its forcing needs no "
+            "conversion. Convert it without --forcing."
+        )
+    with tempfile.TemporaryDirectory() as folder:
+        draft = Path(folder) / "configuration.yml"
+        built.config.to_yaml(draft, include_internal=True)
+        document = _load_detached(draft.read_bytes())
+    return _SourceConfiguration(
+        document,
+        None,
+        f"tables {from_ver}" if tables else "df_state",
+        depths_from_state(built.df_state)
+        if state_observes_water_use(built.df_state)
+        else None,
+        built.warnings,
+    )
+
+
+def _unconverted_files(source_files, converted: str) -> list[str]:
+    """Say so when the source read more forcing files than the one converted."""
+    listed = _soil_raw(source_files)
+    if not isinstance(listed, list) or len(listed) < 2:
+        return []
+    return [
+        f"The source configuration lists {len(listed)} forcing files, and the new one "
+        f"reads only {converted}. Convert every file, then list the converted files in "
+        "model.control.forcing.file."
+    ]
 
 
 def _check_output_folders(outputs: list[Path]) -> None:
@@ -455,7 +569,11 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
     drop_legacy: bool = False,
     dry_run: bool = False,
 ) -> dict:
-    """Convert a YAML/whitespace-forcing pair without changing either input.
+    """Convert a configuration and its whitespace forcing without changing either.
+
+    Besides soil moisture, this converts observed water use: releases up to
+    2026.6.5 read ``Wuh`` in m3, and the new forcing gives it in mm. The
+    configuration may be a YAML file, ``RunControl.nml`` or a df_state file.
 
     Explicit layer bounds are in metres. The returned manifest includes hashes,
     the original method, conversions and warnings. A dry run returns missing
@@ -503,26 +621,29 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
                 p.parent.resolve() / p.name if ".." in p.parts else p for p in outputs
             ]
         _check_output_folders(outputs)
-        raw = _load_detached(payloads[inputs[0]])
-        _soil_selector_names(_raw_physics(raw))
-        source_schema = resolve_document_schema(raw, from_ver)
+        source = _read_configuration(
+            inputs[0], payloads[inputs[0]], outputs[0], from_ver
+        )
         cfg, forcing, details = _prepare(
-            raw,
+            source.document,
             payloads[inputs[1]].decode("utf-8"),
             forcing_sha256=forcing_sha256,
-            source_schema=source_schema,
+            source_schema=source.schema,
             source_contract=source_contract,
             source_unit=source_unit,
             layer_top=layer_top,
             layer_depth=layer_depth,
             legacy_depth_is_thickness=legacy_depth_is_thickness,
             drop_legacy=drop_legacy,
+            table_depths=source.water_use,
         )
+        details["warnings"][:0] = source.warnings
         # Point the new configuration at its paired forcing, retaining references.
         control = cfg.setdefault("model", {}).setdefault("control", {})
         forcing_config = control.setdefault("forcing", {})
         relative = os.path.relpath(outputs[1].resolve(), outputs[0].resolve().parent)
         old_file = forcing_config.get("file")
+        details["warnings"].extend(_unconverted_files(old_file, outputs[1].name))
         forcing_config["file"] = (
             dict(old_file, value=relative) if isinstance(old_file, dict) else relative
         )
@@ -533,7 +654,7 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
         forcing_bytes = forcing.encode("utf-8")
         report.update(
             details,
-            source_schema=source_schema,
+            source_schema=source.label,
             target_schema=CURRENT_SCHEMA_VERSION,
             output_hashes={
                 outputs[0].name: sha256(yaml_bytes).hexdigest(),

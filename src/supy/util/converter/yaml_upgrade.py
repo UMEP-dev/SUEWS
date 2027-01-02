@@ -1653,6 +1653,25 @@ SOIL_MIGRATION_MESSAGE = (
     "with its legacy xsmd forcing; no output configuration was written. "
     + SOIL_CONVERT_HINT
 )
+# First schema whose forcing may give bulk Wuh in mm. The unit changed while the
+# development label was already dev2, so a dev2 file can hold either unit; every
+# formal release up to 2026.6.5 has an earlier label and holds m3.
+_WATER_USE_DEPTH_SCHEMA = "2026.6.dev2"
+WATER_USE_MIGRATION_MESSAGE = (
+    "This configuration uses observed water use, and its forcing gives Wuh in m3, "
+    "as SUEWS releases up to 2026.6.5 read it. Wuh is now a depth in mm, so the "
+    "configuration must be converted together with its forcing. Use 'suews convert "
+    "-i <old configuration> -o new/config.yml --forcing forcing.txt --forcing-output "
+    "new/forcing.txt --manifest new/conversion.json'. If the forcing already gives Wuh "
+    "in mm, select modelled water use in the old configuration, convert it, then select "
+    "observed water use in the new one."
+)
+WATER_USE_UNCERTAIN_UNIT_MESSAGE = (
+    "[yaml-upgrade] WARNING: the configuration uses observed water use and has schema "
+    f"{_WATER_USE_DEPTH_SCHEMA}, a development version in which the unit of Wuh changed "
+    "from m3 to mm. Wuh is taken as mm. If the forcing gives m3, convert the "
+    "configuration again with its forcing: add -f 2026.6.5 and --forcing."
+)
 SOIL_EVIDENCE_MESSAGE = (
     "Soil-moisture migration evidence is incomplete or inconsistent; run the "
     "coordinated converter (suews convert --forcing ...) instead of calling the "
@@ -1675,6 +1694,42 @@ class SoilMigrationContext:
     legacy_depth_is_thickness: bool = False
     # Decisions taken by the handler, copied into the manifest ``changes``.
     notes: list = field(default_factory=list)
+
+
+def observes_water_use(document: Mapping) -> bool:
+    """Return whether a configuration of any release selects observed water use."""
+    from ...data_model.validation.rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
+        resolve_water_use_code,
+    )
+
+    model = document.get("model")
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping):
+        return False
+    given = [
+        physics[key]
+        for key in ledger.spellings_of("ModelPhysics", "water_use")
+        if key in physics
+    ]
+    # Older releases read ``true`` as method 1.
+    return any(resolve_water_use_code(v) == 1 or _soil_raw(v) is True for v in given)
+
+
+def reads_water_use_volume(from_schema: str) -> bool:
+    """Return whether forcing of this source schema gives ``Wuh`` in m3."""
+    return _schema_sort_key(from_schema) < _schema_sort_key(_WATER_USE_DEPTH_SCHEMA)
+
+
+def _check_water_use_unit(document, from_schema, to_schema, *, converted) -> None:
+    """Refuse a configuration whose observed water use would silently change unit."""
+    if reads_water_use_volume(to_schema) or not observes_water_use(document):
+        return
+    if reads_water_use_volume(from_schema):
+        if not converted:
+            raise YamlUpgradeError(WATER_USE_MIGRATION_MESSAGE)
+    elif from_schema == _WATER_USE_DEPTH_SCHEMA != to_schema:
+        # Collected too, so the manifest of a paired conversion records it.
+        _advise_profile_rewrite(WATER_USE_UNCERTAIN_UNIT_MESSAGE)
 
 
 def _soil_raw(value):
@@ -5767,9 +5822,14 @@ def _migrate_resolved_document(
     log: Callable[[str], None] | None = None,
     _migrator: SchemaMigrator | None = None,
     validate_output: bool = True,
+    water_use_converted: bool = False,
     _scan: bool = True,
 ) -> dict:
-    """Apply checked steps to an owned document with a resolved source lineage."""
+    """Apply checked steps to an owned document with a resolved source lineage.
+
+    ``water_use_converted`` states that the caller converts ``Wuh`` in the
+    paired forcing; without it, observed water use in m3 is refused.
+    """
     from_schema = _migration_endpoint(from_schema, _migrator)
     to_schema = _migration_endpoint(to_schema, _migrator)
     refuse_boolean_methods_since_named(document, from_schema)
@@ -5794,7 +5854,13 @@ def _migrate_resolved_document(
             steps = [(edge, _migrator.migration_handlers[edge])]
         else:
             steps = _resolve_handler_chain(from_schema, to_schema)
-    document = _run_migration(document, steps, migration_context=migration_context, log=log)
+    document = _run_migration(
+        document,
+        steps,
+        migration_context=migration_context,
+        water_use_converted=water_use_converted,
+        log=log,
+    )
     if isinstance(document, dict):
         _stamp_migration_target(document, from_schema, to_schema, signature)
         if to_schema == CURRENT_SCHEMA_VERSION:
@@ -5842,9 +5908,16 @@ def _check_migration_shape(document):
         raise YamlUpgradeError("; ".join(errors))
 
 
-def _run_migration(document, steps, *, migration_context=None, log=None):
+def _run_migration(
+    document, steps, *, migration_context=None, water_use_converted=False, log=None
+):
     """Check the detached document before a context or handler sees it."""
     _check_migration_shape(document)
+    steps = list(steps)
+    if steps:
+        _check_water_use_unit(
+            document, steps[0][0][0], steps[-1][0][1], converted=water_use_converted
+        )
     # Legacy handlers iterate sites. Preserve malformed non-list values for
     # public list_type diagnostics without exposing them to those handlers.
     invalid_sites = None

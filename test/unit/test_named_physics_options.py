@@ -33,6 +33,7 @@ import supy.data_model.core.physics_written as written
 from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
 from supy.util.converter.yaml_upgrade import (
+    reads_water_use_volume,
     to_current_schema,
     upgrade_yaml,
 )
@@ -122,6 +123,9 @@ def test_every_published_schema_converts_every_code(label):
             # An older file with observed soil moisture converts only together
             # with its forcing (gh#2042), so that option is left out here.
             if (field, code) in REFUSED or (field == "soil_moisture" and code):
+                continue
+            # So does observed water use from before its forcing was in mm (gh#3632).
+            if field == "water_use" and code and reads_water_use_volume(label):
                 continue
             converted = to_current_schema(
                 _document(field, {"value": code}, label), from_ver=source

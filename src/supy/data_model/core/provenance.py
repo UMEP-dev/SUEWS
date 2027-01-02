@@ -616,12 +616,16 @@ def _normalise_document_provenance_by_schema(
     )
 
 
-def _lookup_path_value_and_default(
-    model: BaseModel,
-    path: str,
-    explicit_containers: AbstractSet[str] = frozenset(),
-) -> tuple[bool, Any, Any]:
-    """Resolve *path* on *model*, returning ``(found, live_value, default_value)``.
+#: State of a path that the model does not hold: ``(found, value, default)``.
+_NOT_FOUND: tuple[bool, Any, Any] = (False, None, exit_gate._NO_DEFAULT)
+
+
+class _PathLookup:
+    """Resolve paths on one model, walking each shared parent only once.
+
+    The paths of a configuration share most of their steps, such as
+    ``sites[0].properties.land_cover``. Each step is remembered for as long as
+    this object lives, so the model must not change in the meantime.
 
     When stepping through an explicitly authored ``BaseModel`` or model-sequence
     container (present in *explicit_containers*), the enclosing factory default
@@ -631,59 +635,79 @@ def _lookup_path_value_and_default(
     ``holiday`` dictionaries retain their default mapping so individual slot
     comparisons remain consistent across document and model routes.
     """
-    tokens = _PATH_SEGMENT_RE.findall(path)
-    if not tokens:
-        return False, None, exit_gate._NO_DEFAULT
-    cur: Any = model
-    default_cur: Any = None
-    has_default = False
-    prefix = ""
-    for key, idx_str in tokens:
-        if idx_str:
-            idx = int(idx_str)
-            if not isinstance(cur, (list, tuple)) or idx >= len(cur):
-                return False, None, exit_gate._NO_DEFAULT
-            cur = cur[idx]
-            prefix = f"{prefix}[{idx}]"
-            if (
-                prefix not in explicit_containers
-                and has_default
-                and isinstance(default_cur, (list, tuple))
-                and idx < len(default_cur)
-            ):
-                default_cur = default_cur[idx]
-            else:
-                default_cur = None
-                has_default = False
-            continue
-        if isinstance(cur, BaseModel) and key in type(cur).model_fields:
-            field_info = type(cur).model_fields[key]
-            parent_default = default_cur if isinstance(default_cur, BaseModel) else None
-            default_cur = _resolve_field_default(
-                type(cur), key, field_info, parent_default
+
+    def __init__(
+        self, model: BaseModel, explicit_containers: AbstractSet[str] = frozenset()
+    ) -> None:
+        self._explicit = explicit_containers
+        self._steps: dict[str, tuple[bool, Any, Any]] = {
+            "": (True, model, exit_gate._NO_DEFAULT)
+        }
+
+    def find(self, path: str) -> tuple[bool, Any, Any]:
+        """Return ``(found, live_value, default_value)`` for *path*."""
+        known = self._steps.get(path)
+        if known is not None and path:
+            return known
+        prefix = ""
+        state = _NOT_FOUND
+        for key, index in _PATH_SEGMENT_RE.findall(path):
+            parent = self._steps[prefix]
+            prefix = f"{prefix}[{int(index)}]" if index else _join_path(prefix, key)
+            state = self._steps.get(prefix)
+            if state is None:
+                state = (
+                    self._item(parent, prefix, int(index))
+                    if index
+                    else self._field(parent, prefix, key)
+                )
+                self._steps[prefix] = state
+            if not state[0]:
+                break
+        return state
+
+    def _item(
+        self, parent: tuple[bool, Any, Any], prefix: str, index: int
+    ) -> tuple[bool, Any, Any]:
+        """Step into entry *index* of a list."""
+        _, items, defaults = parent
+        if not isinstance(items, (list, tuple)) or index >= len(items):
+            return _NOT_FOUND
+        default = exit_gate._NO_DEFAULT
+        if (
+            prefix not in self._explicit
+            and isinstance(defaults, (list, tuple))
+            and index < len(defaults)
+        ):
+            default = defaults[index]
+        return True, items[index], default
+
+    def _field(
+        self, parent: tuple[bool, Any, Any], prefix: str, key: str
+    ) -> tuple[bool, Any, Any]:
+        """Step into the field of a model or the key of a mapping."""
+        _, node, default_node = parent
+        if isinstance(node, BaseModel) and key in type(node).model_fields:
+            default = _resolve_field_default(
+                type(node),
+                key,
+                type(node).model_fields[key],
+                default_node if isinstance(default_node, BaseModel) else None,
             )
-            has_default = default_cur is not exit_gate._NO_DEFAULT
-            cur = cur.__dict__.get(key)
-            prefix = _join_path(prefix, key)
-            if prefix in explicit_containers and (
-                (isinstance(cur, BaseModel) and not isinstance(cur, RefValue))
-                or _is_model_sequence(cur)
-                or _is_model_sequence(default_cur)
+            value = node.__dict__.get(key)
+            if prefix in self._explicit and (
+                (isinstance(value, BaseModel) and not isinstance(value, RefValue))
+                or _is_model_sequence(value)
+                or _is_model_sequence(default)
             ):
-                default_cur = None
-                has_default = False
-            continue
-        if isinstance(cur, Mapping) and key in cur:
-            cur = cur[key]
-            prefix = _join_path(prefix, key)
-            if has_default and isinstance(default_cur, Mapping) and key in default_cur:
-                default_cur = default_cur[key]
-            else:
-                default_cur = exit_gate._NO_DEFAULT
-                has_default = False
-            continue
-        return False, None, exit_gate._NO_DEFAULT
-    return True, cur, default_cur if has_default else exit_gate._NO_DEFAULT
+                default = exit_gate._NO_DEFAULT
+            return True, value, default
+        if isinstance(node, Mapping) and key in node:
+            default = exit_gate._NO_DEFAULT
+            if isinstance(default_node, Mapping) and key in default_node:
+                default = default_node[key]
+            return True, node[key], default
+        return _NOT_FOUND
 
 
 def enrich_provenance_with_model_defaults(
@@ -704,12 +728,11 @@ def enrich_provenance_with_model_defaults(
         - provenance.authored_default_paths
         - provenance.applied_fix_paths
     )
+    lookup = _PathLookup(model, provenance.container_paths)
     matched: set[str] = set()
     empty_model_seqs: set[str] = set()
     for path in candidates:
-        found, live_val, default_val = _lookup_path_value_and_default(
-            model, path, provenance.container_paths
-        )
+        found, live_val, default_val = lookup.find(path)
         if (
             found
             and isinstance(live_val, (list, tuple))
@@ -733,9 +756,7 @@ def enrich_provenance_with_model_defaults(
     meta_changed = False
     for path in provenance.metadata_only_paths:
         if not path.endswith(".ref"):
-            found, live_val, _ = _lookup_path_value_and_default(
-                model, path, provenance.container_paths
-            )
+            found, live_val, _ = lookup.find(path)
             if (
                 found
                 and isinstance(live_val, BaseModel)
@@ -752,9 +773,7 @@ def enrich_provenance_with_model_defaults(
     removed_nulls: set[str] = set()
     added_null_leaves: set[str] = set()
     for path in provenance.explicit_null_paths:
-        found, live_val, _ = _lookup_path_value_and_default(
-            model, path, provenance.container_paths
-        )
+        found, live_val, _ = lookup.find(path)
         is_null_profile = (
             found
             and isinstance(live_val, BaseModel)

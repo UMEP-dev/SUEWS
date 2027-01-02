@@ -18,6 +18,7 @@ from supy.data_model.core import (
     capture_provenance_from_document,
     capture_provenance_from_model,
     exit_gate,
+    provenance,
 )
 from supy.data_model.core.profile import TenMinuteProfile
 from supy.suews_sim import SUEWSSimulation
@@ -605,3 +606,25 @@ def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:
     prov = capture_provenance_from_model(cfg)
     assert walls_path in prov.container_paths
     assert walls_path not in prov.user_set_paths
+
+
+def test_paths_share_the_lookup_of_their_common_steps(monkeypatch) -> None:
+    """Two fields of one surface ask for the default of each parent once."""
+    asked = []
+    original = provenance._resolve_field_default
+
+    def counting(node_cls, name, *args):
+        asked.append(name)
+        return original(node_cls, name, *args)
+
+    monkeypatch.setattr(provenance, "_resolve_field_default", counting)
+    lookup = provenance._PathLookup(SUEWSConfig.from_dict(_load_sample_dict()))
+    cover = "sites[0].properties.land_cover"
+
+    for field in ("sfr", "emis"):
+        found, value, _ = lookup.find(f"{cover}.paved.{field}")
+        assert found
+        assert value is not None
+
+    assert asked == ["sites", "properties", "land_cover", "paved", "sfr", "emis"]
+    assert not lookup.find(f"{cover}.paved.absent")[0]

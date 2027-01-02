@@ -116,8 +116,9 @@ def _said(differences: list[Difference]) -> set[tuple[str, str, str]]:
     return {(d.about, d.present, d.new) for d in differences}
 
 
-def test_every_rule_stands_beside_a_rule_of_the_present_check():
-    assert set(STANDS_BESIDE) == {bound.rule.name for bound in compile_rules()}
+def test_what_the_table_names_exists():
+    """A rule that is not in the table replaces nothing, and is reported all the same."""
+    assert set(STANDS_BESIDE) <= {bound.rule.name for bound in compile_rules()}
     known = set(RulesRegistry().rules) | set(STATIC_RULE_CATALOGUE)
     assert {beside.rule for beside in STANDS_BESIDE.values()} <= known
 

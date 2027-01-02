@@ -5,6 +5,9 @@
     The lowest layer starts {vertical_layers.distance_from_ground} m away from the
     ground. The first entry of vertical_layers.height has to be 0.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. SPARTACUS takes the thickness of a layer from the heights below and
     above it (canopy_props%dz in suews_phys_spartacus.f95, gh#3081)
@@ -24,6 +27,9 @@
     from 0 at the ground. Correct vertical_layers.building_frac: each entry lies from
     0 to 1.
   gives: cannot run
+  code: value.out_of_range
+  category: STRUCTURE
+  reported_as: vertical_layer_dimensions
   source: >-
     No paper. SPARTACUS stops for a fraction outside 0 to 1. As in the present check,
     this holds also at a site without buildings
@@ -43,6 +49,9 @@
     from 0 at the ground. Correct vertical_layers.building_frac: each entry lies from
     0 to 1.
   gives: cannot run
+  code: value.out_of_range
+  category: STRUCTURE
+  reported_as: vertical_layer_dimensions
   source: >-
     No paper. SPARTACUS stops for a fraction outside 0 to 1. As in the present check,
     this holds also at a site without buildings
@@ -66,6 +75,9 @@
     of a layer counts all buildings that reach into it, so it can only fall with
     height. Correct vertical_layers.building_frac.
   gives: cannot run
+  code: value.wrong_order
+  category: STRUCTURE
+  reported_as: vertical_layer_dimensions
   source: >-
     No paper. SPARTACUS stops where the fraction rises. As in the present check, this
     holds also at a site without buildings
@@ -86,6 +98,9 @@
     0 at the ground. Correct vertical_layers.veg_frac; a layer without vegetation gets
     0.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. A part of an area is not below 0 (gh#3081)
   passes:
@@ -103,6 +118,9 @@
     {vertical_layers.lowest_vegetation}. Trees stand on the ground: give the first
     entry of vertical_layers.veg_frac the part of the ground that they cover.
   gives: cannot run
+  code: spartacus.ground_veg_missing
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. What grows into a higher layer goes through the lowest one, with its
     stems at least. As in the present check, 0.000001 or less counts as none
@@ -127,6 +145,10 @@
     vertical_layers.building_scale: it has to be above 0 in each layer where
     building_frac is above 0.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_geometry
+  reported_at: building_scale
   source: >-
     No paper. SPARTACUS divides the fraction of the layer by it to get the length of
     the walls (gh#3148)
@@ -148,6 +170,10 @@
     Correct vertical_layers.veg_scale: it has to be above 0 in each layer where
     veg_frac is above 0.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_geometry
+  reported_at: veg_scale
   source: >-
     No paper. SPARTACUS divides the fraction of the layer by it to get the length of
     the edges of the crowns (gh#3148)
@@ -172,6 +198,9 @@
     at {vertical_layers.top} m. Correct the height, or let vertical_layers.height
     reach at least as far.
   gives: cannot run
+  code: spartacus.height_exceeds_domain
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. SPARTACUS works out the radiation only within its layers. Without
     buildings the height only sets where the model takes the temperature of the air if
@@ -201,6 +230,9 @@
     {vertical_layers.top} m. Correct the height, or let vertical_layers.height reach
     at least as far.
   gives: cannot run
+  code: spartacus.height_exceeds_domain
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. SPARTACUS works out the radiation only within its layers
   passes:
@@ -223,6 +255,9 @@
     layers end at {vertical_layers.top} m. Correct the height, or let
     vertical_layers.height reach at least as far.
   gives: cannot run
+  code: spartacus.height_exceeds_domain
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. SPARTACUS works out the radiation only within its layers. The model weights
     the height of trees by the ground they cover (veg_air_height in
@@ -249,6 +284,10 @@
     trees, or correct height_evergreen_tree, height_deciduous_tree or
     vertical_layers.height.
   gives: cannot run
+  code: spartacus.veg_above_canopy
+  category: PHYSICS
+  reported_as: spartacus_geometry
+  reported_at: veg_frac
   source: >-
     No paper. In SPARTACUS the vegetation ends with the layer that holds the top of
     the tallest tree
@@ -272,6 +311,10 @@
     than 0. Set veg_scale to 0 in the layers above the trees, or correct
     height_evergreen_tree, height_deciduous_tree or vertical_layers.height.
   gives: cannot run
+  code: spartacus.veg_above_canopy
+  category: PHYSICS
+  reported_as: spartacus_geometry
+  reported_at: veg_scale
   source: >-
     No paper. In SPARTACUS the vegetation ends with the layer that holds the top of
     the tallest tree
@@ -297,6 +340,9 @@
     {vertical_layers.mean_building_height} m. Both are about the same buildings. Check
     which is right.
   gives: doubt
+  code: building.height_profile_mismatch
+  category: PHYSICS
+  reported_as: building_tree_heights_agree
   source: >-
     No paper. Different parts of the model work with different ones of the two
     (gh#2931). The mean over the layers is the sum of building_frac times thickness,
@@ -319,6 +365,9 @@
     highest layer with vegetation ends at {vertical_layers.vegetation_top} m. Check
     height_evergreen_tree, and vertical_layers.veg_frac and height.
   gives: doubt
+  code: spartacus.tree_above_vegetation
+  category: PHYSICS
+  reported_as: building_tree_heights_agree
   source: >-
     No paper. SPARTACUS places vegetation only in layers with veg_frac above 0
     (gh#2931). The two may differ by 0.000001 m
@@ -351,6 +400,9 @@
     highest layer with vegetation ends at {vertical_layers.vegetation_top} m. Check
     height_deciduous_tree, and vertical_layers.veg_frac and height.
   gives: doubt
+  code: spartacus.tree_above_vegetation
+  category: PHYSICS
+  reported_as: building_tree_heights_agree
   source: >-
     No paper. SPARTACUS places vegetation only in layers with veg_frac above 0
     (gh#2931). The two may differ by 0.000001 m

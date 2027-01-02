@@ -4,7 +4,12 @@
   message: >-
     stebbs.daylight_control is {stebbs.daylight_control}, but can only be 0 (off) or 1
     (on). Correct it.
+  suggestion: >-
+    Set daylight_control to 0 or 1
   gives: cannot run
+  code: value.not_allowed
+  category: MODEL_OPTIONS
+  reported_as: daylight_control
   source: >-
     No paper. These are the two settings that the model has
   passes:
@@ -26,7 +31,12 @@
     building_archetype.occupants is 0, but {name} is {value}. Nobody gives off heat then.
     Set all steps of the profile to 0, on working days and holidays, or correct the
     occupants.
+  suggestion: >-
+    Set all profile_metabolism entries to 0 if occupants is 0.0
   gives: cannot run
+  code: stebbs.metabolism_without_occupants
+  category: MODEL_OPTIONS
+  reported_as: occupants_metabolism
   source: >-
     No paper. Without occupants there is no metabolism. Up to a millionth of a watt
     counts as 0. Where the file leaves the profile out, the model takes one that is not 0
@@ -52,7 +62,12 @@
   message: >-
     {name} is {value}, but has to be from 0 to 1. It is the share of rate_flow_hot_water
     that flows during the step. Correct the profile.
+  suggestion: >-
+    Give the share of rate_flow_hot_water that flows during each step, from 0 to 1
   gives: cannot run
+  code: value.out_of_range
+  category: MODEL_OPTIONS
+  reported_as: stebbs_props
   source: >-
     No paper. It is a share of a flow, so it lies between none and all of it
   passes:
@@ -75,7 +90,13 @@
   message: >-
     {name} is {value} degC. That is unusually warm for heating. Check the
     profile.
+  suggestion: >-
+    Verify scheduled heating setpoints >= 30.0 degC or lower them below 30.0 degC if
+    unintentional.
   gives: doubt
+  code: stebbs.setpoint_unusual
+  category: MODEL_OPTIONS
+  reported_as: setpoint
   source: >-
     No source is given for 30 degC
   passes:
@@ -97,7 +118,13 @@
   message: >-
     {name} is {value} degC. That is unusually cold for cooling. Check the
     profile.
+  suggestion: >-
+    Verify scheduled cooling setpoints <= 15.0 degC or raise them above 15.0 degC if
+    unintentional.
   gives: doubt
+  code: stebbs.setpoint_unusual
+  category: MODEL_OPTIONS
+  reported_as: setpoint
   source: >-
     No source is given for 15 degC
   passes:
@@ -119,7 +146,12 @@
     stebbs.capacitance is {stebbs.capacitance}, so the model works out from the values
     of the outer layers of walls and roof how the heat capacity is shared. Check their
     thickness, conductivity, density and specific heat capacity in building_archetype.
+  suggestion: >-
+    Review wall and roof material properties for accuracy.
   gives: doubt
+  code: stebbs.facet_parameters_used
+  category: MODEL_OPTIONS
+  reported_as: rcmethod
   source: >-
     No paper. The present check asks for this in every run with this choice, whatever
     the values are. The model also divides by the values of the whole wall and roof, and
@@ -140,6 +172,9 @@
     profile_appliance has {stebbs.profile_appliance[i]} in one of its steps, but
     the heat of the appliances cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. The model calculates on with a negative one and gives a wrong heat release
   passes:
@@ -157,6 +192,9 @@
     profile_metabolism has {building_archetype.profile_metabolism[i]} in one of its steps, but
     the heat that the people release cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. The model calculates on with a negative one and gives a wrong heat release
   passes:

@@ -5,6 +5,9 @@
     The land cover fractions add up to {land_cover.area_total}, but have to add up
     to 1. Correct the wrong ones; a surface that the site does not have gets 0.
   gives: cannot run
+  code: land_cover.fraction_sum
+  category: LAND_COVER
+  reported_as: land_cover
   source: >-
     The seven surfaces cover the whole area. The run stops where the sum differs from
     1 by more than 1e-6 (yaml_config.rs, gh#3524)
@@ -21,6 +24,10 @@
     ground. Choose another roughness_sublayer, or correct the fractions, or the
     porosity of the deciduous trees where it is 1.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: forced_rsl_canopy
+  reported_at: roughness_sublayer
   source: >-
     RSL_cal_prms in suews_phys_rslprof.f95: the shortest canopy drag length divides by
     the root of this area, and the run stops
@@ -41,6 +48,10 @@
     buildings. On smooth open ground it makes the surface far too hot. B82, for
     example, suits open ground better.
   gives: doubt
+  code: scheme.unsuited_site
+  category: MODEL_OPTIONS
+  reported_as: heat_roughness_without_buildings
+  reported_at: roughness_length_heat
   source: >-
     Voogt and Grimmond (2000), doi:10.1175/1520-0450-39.10.1679, p. 1696: 20 to 27 for
     ln(z0m / z0h) in a light industrial area, which has less than 5 % vegetation (p.
@@ -60,7 +71,13 @@
     SPARTACUS radiation at a site with buildings needs a storage heat method that works
     out the temperatures of roofs and walls, which {storage_heat} does not. Choose ehc
     or stebbs, or another net_radiation.
+  suggestion: >-
+    Set model.physics.storage_heat to stebbs (with model.physics.stebbs.enabled: true)
+    or ehc.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. With dyohm the temperatures of the building surfaces run away (gh#1834).
     SPARTACUS radiates at the temperatures of roofs and walls. Only STEBBS and EHC work

@@ -1450,6 +1450,7 @@ class SUEWSConfig(DataModelBase):
             if finding.rule_id != "geographic" or finding.code != "field.missing"
         ]
         range_findings = self._range_findings()
+        alone_findings = self._findings_of_rules_alone()
 
         ### 5) If we have either conditional issues or critical nulls, raise validation error
         all_critical_issues: list[str] = []
@@ -1470,7 +1471,7 @@ class SUEWSConfig(DataModelBase):
         for finding in range_findings:
             all_critical_issues.append(finding.message)
             critical_findings.append(finding)
-        for finding in schedule_findings:
+        for finding in (*schedule_findings, *alone_findings):
             all_critical_issues.append(self._message_with_site(finding))
             critical_findings.append(finding)
 
@@ -1504,6 +1505,7 @@ class SUEWSConfig(DataModelBase):
             )
 
         self._note_schedule_advice()
+        self._note_doubts_of_rules_alone()
 
         ### 4) If there were any warnings, show the summary (only for non-conditional issues)
         if (
@@ -2904,19 +2906,25 @@ class SUEWSConfig(DataModelBase):
         )
         if not schedule_findings:
             self._note_schedule_advice(only_labels=True)
+        alone_findings = self._findings_of_rules_alone()
         recorded = self.__dict__.get("_engine_contract_findings")
+        # A list here is for a report, which has the doubts by itself.
+        if not alone_findings and not isinstance(recorded, list):
+            self._note_doubts_of_rules_alone()
         if isinstance(recorded, list):
             recorded.extend((
                 *findings,
                 *schedule_findings,
                 *range_findings,
                 *value_findings,
+                *alone_findings,
             ))
         return [
             *(finding.message for finding in findings),
             *(self._message_with_site(finding) for finding in schedule_findings),
             *(finding.message for finding in range_findings),
             *(self._message_with_site(finding) for finding in value_findings),
+            *(self._message_with_site(finding) for finding in alone_findings),
         ]
 
     def _value_findings(self, others: Iterable[RuleFinding]) -> list[RuleFinding]:
@@ -2938,6 +2946,34 @@ class SUEWSConfig(DataModelBase):
         ]
         options = self._iter_critical_null_physics_findings()
         return refused_values(self, (*others, *options, *missing))
+
+    def _findings_of_rules_alone(self) -> list[RuleFinding]:
+        """Return what is refused by the rules kept as data that replace no function.
+
+        There is nothing unless ``SUEWS_VALIDATOR=graph`` is set.
+        """
+        # Lazy: the validation imports the data model.
+        from ..validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+            refusals_of_rules_alone,
+        )
+
+        return refusals_of_rules_alone(self)
+
+    def _note_doubts_of_rules_alone(self) -> None:
+        """Warn of what these rules doubt, once for each configuration."""
+        # Lazy: the validation imports the data model.
+        from ..validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+            doubts_of_rules_alone,
+        )
+
+        if exit_gate.REVALIDATING.get():
+            return
+        for finding in doubts_of_rules_alone(self):
+            doubt = self._message_with_site(finding)
+            told = self._validation_summary.setdefault("doubts", [])
+            if doubt not in told:
+                told.append(doubt)
+                warnings.warn(doubt, UserWarning, stacklevel=2)
 
     def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
         """Return what the catalogue refuses in schedules, dates and outputs.

@@ -9,6 +9,9 @@
     {forcing.column.line_not_finite}. Correct them. Minus infinity counts as a missing
     value instead, except in observed water use.
   gives: cannot run
+  code: forcing.invalid
+  category: FORCING
+  reported_as: forcing_data
   source: >-
     No paper. The model cannot calculate with them. Minus infinity is a missing value, as
     any value of -900 or less is. Only observed water use has one exact mark, -999
@@ -26,6 +29,9 @@
     {forcing.column.smallest} to {forcing.column.largest}. Correct them. They may be in
     another unit.
   gives: cannot run
+  code: forcing.invalid
+  category: FORCING
+  reported_as: forcing_data
   source: >-
     No paper. The limits are those of supy/data_model/forcing/variables.py. Without wind
     the model would divide by zero
@@ -41,6 +47,9 @@
     {forcing.driver.rows_missing}, first line: {forcing.driver.line_missing}.
     Every run needs this column, so fill these gaps.
   gives: cannot run
+  code: forcing.invalid
+  category: FORCING
+  reported_as: forcing_data
   source: No paper. The model has no other source for these values
   passes:
   - forcing.driver.rows_missing: 0
@@ -63,6 +72,9 @@
     the same time all year, timestamp_reference, which names that clock, and lat, lng
     and, unless the file is in UTC, timezone of the site.
   gives: doubt
+  code: forcing.sunshine_at_night
+  category: FORCING
+  reported_as: forcing_data
   source: >-
     Measured on the hourly observations of the 20 urban flux towers of Urban-PLUMBER (data
     paper Lipson et al. 2022, doi:10.5194/essd-14-5157-2022, of which only the dataset was

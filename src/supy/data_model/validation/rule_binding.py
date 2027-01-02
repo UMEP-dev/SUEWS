@@ -37,6 +37,7 @@ from .forcing_facts import (
     fact_names,
     facts_called,
 )
+from .problem_codes import is_known_problem_code
 from .read_conditions import compile_activation_graph, schema_unit
 from .saved_state import SAVED
 from .value_uses import PERIOD, address_of_fact, field_kind, is_list, steps_of
@@ -57,6 +58,23 @@ __all__ = [
 #: Where the names in a rule count from.
 OWNER = "sites.*.properties"
 _PHYSICS = "model.physics"
+#: The parts of the report that a rule can belong to.
+_CATEGORIES = frozenset({
+    "Archetype",
+    "CONFIG_CONSISTENCY",
+    "EMISSIONS",
+    "FORCING",
+    "GEOGRAPHY",
+    "INITIAL_STATES",
+    "IRRIGATION",
+    "LAND_COVER",
+    "MODEL_CONTROL",
+    "MODEL_OPTIONS",
+    "PHYSICS",
+    "SITE",
+    "SOIL_OBSERVATION",
+    "STRUCTURE",
+})
 #: What stands in front of a name that does not count from there, and where that is.
 _BESIDE = {
     "initial_states": "sites.*",
@@ -81,7 +99,8 @@ class BoundRule:
     ``reads`` holds those of the condition, ``applies`` those of ``when``. For an entry
     of a list, such as ``a[i + 1]``, it is the address of the list. ``asked`` holds the
     places of which the rule asks whether the file gives them, and ``shows`` the facts
-    about another file, or calculated values, that only the message names.
+    about another file, or calculated values, that only the message names. ``suggests``
+    holds the values that only the suggestion names; no rule waits for one of them.
 
     A rule on ``each of`` several values, or for each surface, is bound once for each.
     ``rule`` is then the rule on that one alone.
@@ -92,6 +111,7 @@ class BoundRule:
     applies: Mapping[str, str]
     asked: Mapping[str, str] = field(default_factory=dict)
     shows: Mapping[str, str] = field(default_factory=dict)
+    suggests: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def is_for_all_sites(self) -> bool:
@@ -403,8 +423,23 @@ def _asked(rule: Rule) -> dict[str, str]:
     return asked
 
 
+def _check_report(rule: Rule) -> None:
+    """Refuse a code, a part of the report or a place that there is not."""
+    if not is_known_problem_code(rule.code):
+        raise RuleError(f"there is no problem code {rule.code!r}")
+    if rule.category not in _CATEGORIES:
+        known = ", ".join(sorted(_CATEGORIES))
+        raise RuleError(f"there is no category {rule.category!r}, only {known}")
+    if (at := rule.reported_at) is not None and not any(
+        f".{path.replace('.*', '')}".endswith(f".{at}")
+        for path in compile_activation_graph().nodes
+    ):
+        raise RuleError(f"reported_at is {at!r}, and no value of a file ends like this")
+
+
 def _bound(rule: Rule) -> Iterator[BoundRule]:
     """Yield *rule* with the addresses of its values, once for each value it is on."""
+    _check_report(rule)
     for example in (*rule.passes, *rule.fails, *rule.skips):
         for name in example:
             places_in_file(name)
@@ -465,11 +500,16 @@ def _bound_once(rule: Rule) -> BoundRule:
         raise RuleError(
             f"the message shows {given[0]!r}, which the condition does not name"
         )
-    bound = BoundRule(rule, reads, applies, _asked(rule), shows)
+    suggests = {name: _single(name, name) for name in rule.suggests}
+    bound = BoundRule(rule, reads, applies, _asked(rule), shows, suggests)
+    about = {fact for a in suggests.values() for fact in _facts_behind(a)}
+    if not {fact.partition(".")[0] for fact in about} <= bound.is_about:
+        raise RuleError("the suggestion names a fact about a file, and the rule none")
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
+    addresses += (*suggests.values(),)
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):
         raise RuleError("it speaks of all sites together and of one site")
-    for name, address in {**reads, **applies, **shows}.items():
+    for name, address in {**reads, **applies, **shows, **suggests}.items():
         if "@" in address and _unit(address) == STEP:
             raise RuleError(f"{name!r} is only a step of a calculation")
     for name, address in {**reads, **applies}.items():
@@ -479,10 +519,6 @@ def _bound_once(rule: Rule) -> BoundRule:
         both = {FORCING: "the file as written", RUN: "the rows of the run"}
         about = [both.get(part, "the saved state") for part in sorted(bound.is_about)]
         raise RuleError(f"it speaks of {' and of '.join(about)}")
-    if RUN in bound.is_about and rule.gives != "cannot run":
-        raise RuleError(
-            "a rule on the rows of the run can only give 'cannot run' so far"
-        )
     return bound
 
 

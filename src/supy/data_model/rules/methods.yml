@@ -7,6 +7,10 @@
     profile in the roughness sublayer needs stability CN98 or BH71. Choose one of these,
     or roughness_sublayer most.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
+  reported_at: stability
   source: >-
     No paper. The profile needs the gradient form of the stability functions (phi). For
     hoegstrom the model has only the integrated form (psi), and the run stops
@@ -31,7 +35,13 @@
     fitted to Q*+QF, change the setting to Q* alone: include_qf to false, or ohm_inc_qf
     to exclude, whichever the file has. With dyohm_building this is about the ordinary
     coefficients; the dynamic ones of the buildings do not use QF.
+  suggestion: >-
+    Use storage_heat: {{ohm: {{include_qf: false}}}}, or ohm_inc_qf: exclude where the
+    file has that, unless the coefficients were fitted to Q*+QF.
   gives: doubt
+  code: scheme.coefficients_mismatch
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The model adds QF to Q* with this choice before OHM uses it
     (SUEWS_cal_Qs in suews_ctrl_driver.f95). The file does not say how the coefficients
@@ -55,7 +65,13 @@
     storage_heat stebbs works with separate temperatures of roofs and walls. Only
     net_radiation spartacus gives the radiation for them, and {net_radiation} does not.
     Choose spartacus, or another storage_heat.
+  suggestion: >-
+    Set net_radiation to a SPARTACUS method, such as net_radiation: {{spartacus:
+    {{ldown: air}}}}.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. SPARTACUS takes the temperatures of roofs and walls from STEBBS
     (SUEWS_cal_Qn in suews_ctrl_driver.f95). As in the present check, this holds also at
@@ -79,7 +95,13 @@
     SPARTACUS radiation cannot be used with storage_heat {storage_heat}, with buildings
     or without. Choose ehc for storage_heat, or stebbs with stebbs.enabled set to true,
     or another net_radiation.
+  suggestion: >-
+    Set model.physics.storage_heat to stebbs (with model.physics.stebbs.enabled: true)
+    or ehc.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The run gives the observed heat to the site as a whole and none to its
     surfaces (SHM_OBSERVED in suews_ctrl_driver.f95). The temperature of the ground that
@@ -108,7 +130,12 @@
     emissions stebbs takes the anthropogenic heat from the energy use that STEBBS works
     out together with the storage heat, but storage_heat is {storage_heat}. Set
     storage_heat to stebbs, or choose another method for emissions.
+  suggestion: >-
+    Set model.physics.storage_heat=stebbs.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
     gh#2373). As in the present check, this holds also at a site without buildings
@@ -130,7 +157,12 @@
     emissions stebbs takes the anthropogenic heat from STEBBS, which needs the radiation
     of roofs and walls. Only net_radiation spartacus gives it, and {net_radiation} does
     not. Choose spartacus, or another method for emissions.
+  suggestion: >-
+    Set model.physics.net_radiation to a SPARTACUS scheme.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
     gh#2373). As in the present check, this holds also at a site without buildings
@@ -151,7 +183,13 @@
     lambda_c is {lambda_c}, but the storage heat method works out the coefficients of
     the buildings from it, and it has to be above 0. Set it to the area of roofs and
     walls divided by the plan area. Where the file leaves it out, it is 0.
+  suggestion: >-
+    Set properties.lambda_c to the building surface-to-plan-area ratio (roof plus wall
+    area over plan area), which is above 0
   gives: cannot run
+  code: value.out_of_range
+  category: MODEL_OPTIONS
+  reported_as: dyohm_storage_inputs
   source: >-
     No paper. The run stops with error 101 (calculate_a1 in suews_phys_dyohm.f95). As in
     the present check, this holds also at a site without buildings
@@ -174,7 +212,12 @@
   message: >-
     storage_heat is stebbs, but STEBBS is switched off. Set stebbs.enabled to true, or
     choose another storage_heat.
+  suggestion: >-
+    Set model.physics.stebbs.enabled=true.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The run stops without an active STEBBS (SUEWS_cal_Main in
     suews_ctrl_driver.f95). As in the present check, this holds also at a site without
@@ -198,7 +241,12 @@
     emissions stebbs takes the anthropogenic heat from the energy use that STEBBS works
     out, but STEBBS is switched off. Set stebbs.enabled to true, or choose another
     method for emissions.
+  suggestion: >-
+    Set model.physics.stebbs.enabled=true.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: option_dependencies
   source: >-
     No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
     gh#2373), or before that with error 106 where the storage heat is stebbs too. As in

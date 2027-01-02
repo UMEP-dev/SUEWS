@@ -83,6 +83,7 @@ from .util._io import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - annotation-only import (lazy at runtime)
+    from .data_model.validation.deciding_rules import Report
     from .data_model.validation.pipeline.report_schema import ValidationReport
 
 # Constants
@@ -132,6 +133,39 @@ def _resolve_and_select(
     return period, *slice_forcing_to_period(
         df_forcing, period, clip_to_forcing=clip_to_forcing, tstep=tstep
     )
+
+
+def judge_selected_rows(
+    config: Any,
+    df_forcing: pd.DataFrame,
+    df_run: pd.DataFrame,
+    start_date: Any,
+    end_date: Any,
+    *,
+    clip_to_forcing: bool = False,
+) -> "Report | None":
+    """Return what the rules kept as data, and no function, say on the rows of a run.
+
+    The dates of the configuration count where none are given. A run that is clipped to
+    the forcing is judged on the rows that are left.
+    """
+    # Lazy, as loading the package does not need the rules.
+    from .data_model.validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+        judge_run,
+        rules_decide,
+    )
+
+    if not rules_decide():
+        return None
+    control = config.model.control
+    start = control.start_time if start_date is None else start_date
+    end = control.end_time if end_date is None else end_date
+    index = df_forcing.index
+    if clip_to_forcing:
+        start, end, index = None, None, df_run.index
+    tstep = int(getattr(control.tstep, "value", control.tstep))
+    times = (resolve_run_period(start, end, index), index, tstep)
+    return judge_run(config, df_run, times)
 
 
 class SUEWSSimulation:
@@ -1396,6 +1430,26 @@ class SUEWSSimulation:
                     else ""
                 )
                 raise ValueError(f"Invalid forcing data: {issues_summary}{suffix}")
+            from .data_model.core.field_errors import (  # ruff: ignore[import-outside-top-level]
+                StructuredRuleError,
+            )
+            from .data_model.validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+                findings_of,
+            )
+
+            report = judge_selected_rows(
+                self._config,
+                self._df_forcing,
+                df_forcing_slice,
+                start_date,
+                end_date,
+                clip_to_forcing=clip_to_forcing,
+            )
+            found = report.findings if report else ()
+            if refused := findings_of(found, self._config, "cannot run"):
+                raise StructuredRuleError(refused, separator=" ")
+            for doubt in findings_of(found, self._config, "doubt"):
+                warnings.warn(doubt.message, UserWarning, stacklevel=2)
         else:
             # The retired runner always enforced observed-LAI completeness,
             # even when its general ``check_input`` switch was false.

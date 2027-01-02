@@ -8,7 +8,13 @@
     {name} is {value} mm, although the soil there can hold
     {land_cover.surface.soil_store_capacity} mm of water. Give a depth above 0, or set
     soil_store_capacity to 0 if there is no soil.
+  suggestion: >-
+    Supply a positive soil_depth in millimetres beneath this surface, or set
+    soil_store_capacity to 0
   gives: cannot run
+  code: land_cover.soil_depth_zero
+  category: LAND_COVER
+  reported_as: soil_depth_capacity
   source: >-
     No paper. Water needs soil to be held in. The model divides by the depth where water
     moves between the soils of the surfaces (suews_phys_waterdist.f95)
@@ -30,6 +36,9 @@
     mm. It is the most water that the soil can hold, so it cannot be below 0. Set it to
     0 if there is no soil.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: land_cover
   source: No paper. It follows from what the value is
   passes:
   - land_cover.grass.soil_store_capacity: 0
@@ -47,7 +56,13 @@
     {land_cover.surface.new_soil_water} mm of water, but it can hold only
     {land_cover.surface.soil_capacity_given} mm. Start with no more than that, or
     correct soil_store_capacity. A soilstore that is left out counts as 150 mm.
+  suggestion: >-
+    Set soilstore to a value from 0 to {land_cover.surface.soil_capacity_given} mm (0
+    when no soil store is modelled), or set soil_store_capacity to cover it.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: land_cover
   source: >-
     No paper. A store cannot hold more than its capacity. As in the present check, this
     is for capacities below 10 mm; a larger one has a rule of its own
@@ -73,6 +88,9 @@
     runoff here, so the run can stop, or a surface can lose its soil water. Start with
     no more than the soil can hold, or correct soil_store_capacity.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: land_cover
   source: >-
     No paper. Paved surfaces and buildings keep the excess, and so do the others where
     snow covers all of them at the start (cal_water_storage in
@@ -103,7 +121,13 @@
     {land_cover.surface.new_soil_water} mm of water, and it can hold
     {land_cover.surface.soil_capacity_given} mm. If a dry start is what you want,
     nothing needs to change. Otherwise raise soilstore.
+  suggestion: >-
+    No change needed if a dry start is intended; otherwise raise soilstore towards
+    soil_store_capacity.
   gives: doubt
+  code: initial_state.soil_dry_start
+  category: LAND_COVER
+  reported_as: land_cover
   source: No paper. The 10 mm are those of the present check (gh#2697)
   passes:
   - initial_states.dectr.soilstore: 10
@@ -117,7 +141,13 @@
     the model needs the moisture of the whole soil from the surface down. Set
     soil_observation.layer_top to 0 if that is what was measured, or use soil_moisture:
     modelled.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: No paper. The model takes the measured value for the whole soil store
   passes:
   - soil_moisture: observed
@@ -138,7 +168,13 @@
   message: >-
     Soil moisture is measured, but this site is all water and has no soil. Correct the
     land cover fractions, or use soil_moisture: modelled.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: >-
     No paper. The model spreads the measured moisture over the surfaces with soil by
     their fractions
@@ -158,7 +194,13 @@
   message: >-
     {name} is {value} mm, but with measured soil moisture every surface but water needs
     soil. Give a depth above 0, or use soil_moisture: modelled.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: >-
     No paper. The model turns the measured moisture into water in the soil with the
     depth of the soil
@@ -180,7 +222,13 @@
     {name} is {value} mm, but with measured soil moisture the soil of every surface but
     water has to hold some water. Give a capacity above 0, or use soil_moisture:
     modelled.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: No paper. The model takes the measured moisture for the whole soil store
   passes:
   - soil_moisture: observed
@@ -202,7 +250,13 @@
     model takes the measured moisture for the whole soil. Correct
     soil_observation.layer_depth (in m) or the soil_depth (in mm), or use soil_moisture:
     modelled.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: No paper. The model takes the measured value for the whole soil store
   passes:
   - soil_moisture: observed
@@ -222,7 +276,13 @@
     {land_cover.surface.water_at_field_capacity} mm of water (soil_field_capacity times
     soil_depth), less than its soil_store_capacity of
     {land_cover.surface.soil_store_capacity} mm. Correct one of the three.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: >-
     No paper. The model lets a soil at field capacity count as a full store, so the
     store cannot be larger than the water that the soil then holds

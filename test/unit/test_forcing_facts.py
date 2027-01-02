@@ -441,6 +441,7 @@ def test_a_value_just_beyond_a_limit_does_not_read_as_the_limit(january, file):
 def _rule(**parts: Any) -> Rule:
     """Return a rule that no function stands beside."""
     given = {"message": "Too short.", "gives": "cannot run", "source": "A test"}
+    given |= {"code": "forcing.invalid", "category": "FORCING"}
     return Rule(name="made_here", passes=[{}], fails=[{}], **(given | parts))
 
 
@@ -537,11 +538,9 @@ def test_an_example_is_skipped_where_its_own_column_is_not_judged():
     assert judged_as(others, {"forcing.column.rows_outside": 1}) == "fails"
 
 
-def test_a_rule_on_the_rows_of_the_run_cannot_give_a_doubt_yet():
-    """What it finds stops the run, so a doubt would do so too."""
-    with pytest.raises(RuleError, match="can only give 'cannot run'"):
-        bind_rules([_rule(condition="run.time.rows >= 600", gives="doubt")])
-    assert bind_rules([_rule(condition="forcing.time.interval <= 600", gives="doubt")])
+@pytest.mark.parametrize("fact", ["run.time.rows", "forcing.time.interval"])
+def test_a_rule_on_the_forcing_can_give_a_doubt(fact):
+    assert bind_rules([_rule(condition=f"{fact} >= 600", gives="doubt")])
 
 
 def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):

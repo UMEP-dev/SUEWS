@@ -1294,6 +1294,7 @@ def _validate_single_forcing_file(
     document: Mapping | None = None,
     doubts_out: list | None = None,
     facts_out: list | None = None,
+    alone_out: list | None = None,
 ) -> list:
     """
     Validate a single forcing data file.
@@ -1313,6 +1314,9 @@ def _validate_single_forcing_file(
         Gets what the rules find that does not stop a run.
     facts_out : list of dict, optional
         Gets the facts about the file that the rules were judged on.
+    alone_out : list of Report, optional
+        Gets what the rules say that stand beside no function. Without it what they
+        find is among the error messages.
 
     Returns
     -------
@@ -1381,7 +1385,11 @@ def _validate_single_forcing_file(
                     facts = forcing_facts(df_forcing, table, forcing_path, named)
                     facts |= sunshine_facts(df_forcing)
                     found, issues = decide_on_forcing(
-                        issues or [], document, facts, doubts_out=doubts_out
+                        issues or [],
+                        document,
+                        facts,
+                        doubts_out=doubts_out,
+                        alone_out=alone_out,
                     )
                     if facts_out is not None:
                         facts_out.append(facts)
@@ -1646,6 +1654,8 @@ def _drop_repeated_convert_hint(migration_errors: list, forcing_errors: list) ->
         return forcing_errors
     return [
         message.replace(f" {SOIL_CONVERT_HINT}", "").replace(SOIL_CONVERT_HINT, "")
+        if isinstance(message, str)
+        else message
         for message in forcing_errors
     ]
 
@@ -1658,6 +1668,7 @@ def validate_forcing_data(
     document: Mapping | None = None,
     doubts_out: list | None = None,
     facts_out: list | None = None,
+    alone_out: list | None = None,
 ) -> tuple:
     """
     Validate forcing data file(s) referenced in the user YAML configuration.
@@ -1675,6 +1686,8 @@ def validate_forcing_data(
         Gets what those rules find in the files that does not stop a run.
     facts_out : list of dict, optional
         Gets the facts about each file that they were judged on.
+    alone_out : list of Report, optional
+        Gets what those of them say on each file that stand beside no function.
 
     Returns
     -------
@@ -1756,6 +1769,7 @@ def validate_forcing_data(
                     document=document,
                     doubts_out=doubts_out,
                     facts_out=facts_out,
+                    alone_out=alone_out,
                 )
                 forcing_errors.extend(file_errors)
 
@@ -1777,6 +1791,7 @@ def validate_forcing_data(
             document=document,
             doubts_out=doubts_out,
             facts_out=facts_out,
+            alone_out=alone_out,
         )
         forcing_errors.extend(file_errors)
 
@@ -2306,8 +2321,11 @@ def _build_phase_a_rule_evaluations(
         )
 
     # 4. forcing_data
-    f_errs = list(forcing_errors or ())
-    f_warns = list(forcing_warnings or ())
+    # An ``Issue`` under another id has a record of its own.
+    f_errs, f_warns = (
+        [said for said in all_said or () if getattr(said, "rule_id", "forcing_data") == "forcing_data"]
+        for all_said in (forcing_errors, forcing_warnings)
+    )
     if forcing_deferred and not f_errs:
         records.append(
             RuleEvaluationRecord(
@@ -2392,7 +2410,8 @@ def _issues_from_phase_a_state(
     - ``extra_params``: list of ``full_path`` strings.
     - ``dimension_errors``: list of ``(path, expected_len, actual_len, nulls_added)``.
     - ``nlayer_limit_errors``: list of ``(path, nlayer_value, error_message)``.
-    - ``forcing_errors``: list of plain message strings.
+    - ``forcing_errors``: list of plain message strings, or ``Issue`` where it
+      comes from a rule that has an id and a code of its own.
     - ``forcing_warnings``: list of plain message strings (non-blocking), or
       ``Issue`` where it has a code and a place of its own.
     """
@@ -2467,6 +2486,9 @@ def _issues_from_phase_a_state(
         ))
 
     for err_message in forcing_errors or []:
+        if isinstance(err_message, Issue):
+            issues.append(err_message)
+            continue
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,

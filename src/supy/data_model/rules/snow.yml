@@ -6,6 +6,9 @@
     the highest, snow_albedo_max ({snow.snow_albedo_max}). Check whether the two were
     swapped.
   gives: cannot run
+  code: value.wrong_order
+  category: MODEL_OPTIONS
+  reported_as: snow_parameter_order
   source: >-
     What the model does. The albedo of snow is raised to the lowest value first and then
     brought down to the highest (update_snow_albedo in suews_phys_snow.f95, which names
@@ -27,6 +30,9 @@
     water_holding_capacity_max ({snow.water_holding_capacity_max}). Check whether the two
     were swapped.
   gives: cannot run
+  code: value.wrong_order
+  category: MODEL_OPTIONS
+  reported_as: snow_parameter_order
   source: >-
     What the model does. The capacity goes from the highest value in light snow down to
     the lowest in snow of 200 kg m-3 and more (WaterHoldCapFrac in suews_phys_snow.f95,
@@ -45,6 +51,9 @@
     {name} is {value}, but it is a limit of the albedo of snow and has to lie between 0
     and 1. Did you give a percentage? Then divide it by 100.
   gives: cannot run
+  code: value.out_of_range
+  category: MODEL_OPTIONS
+  reported_as: snow_parameter_order
   source: What the number means. An albedo is a fraction. No paper.
   passes:
   - {snow: enabled, snow.snow_albedo_min: 0, snow.snow_albedo_max: 1}
@@ -62,6 +71,9 @@
     {name} is {value}, but it is the part of the snow that can be liquid water and has to
     lie between 0 and 1. Did you give a percentage? Then divide it by 100.
   gives: cannot run
+  code: value.out_of_range
+  category: MODEL_OPTIONS
+  reported_as: snow_parameter_order
   source: >-
     The model takes it as a fraction (WaterHoldCapFrac in suews_phys_snow.f95). No paper
     is given for the limits.
@@ -81,6 +93,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. These are densities, times and rates of melting. The model calculates on
     with a negative one and gives a wrong result

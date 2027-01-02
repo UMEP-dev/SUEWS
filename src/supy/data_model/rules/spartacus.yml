@@ -6,6 +6,9 @@
   message: >-
     {name} is {value}, but SPARTACUS needs at least 1 stream. Correct the number.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_inputs_present
   source: >-
     No paper. SPARTACUS stops for a number below 1
   passes:
@@ -26,6 +29,9 @@
     {name} is {value}, but with trees on the site SPARTACUS can only work with 1 or 2
     vegetation regions. Choose one of the two.
   gives: cannot run
+  code: value.not_allowed
+  category: PHYSICS
+  reported_as: spartacus_inputs_present
   source: >-
     No paper. SPARTACUS stops for any other number
   passes:
@@ -45,6 +51,10 @@
     at most 1 for each roof in vertical_layers.roofs. Correct one of the two, or set
     spartacus.use_sw_direct_albedo to 0.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_direct_albedo
+  reported_at: roof_albedo_dir_mult_fact
   source: >-
     No paper. SPARTACUS multiplies the two for the direct light. A roof counts where the
     layer above does not cover it
@@ -71,6 +81,9 @@
   message: >-
     {name} is {value}, but it cannot be negative. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. What the air takes out of the light starts at 0
   passes:
@@ -88,6 +101,9 @@
     The lowest wall_specular_frac in vertical_layers.walls is
     {vertical_layers.lowest_wall_specular_frac}, but it cannot be negative. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. The part of the light that a wall reflects like a mirror starts at 0. As in
     the present check, it counts with buildings, and with EHC also without them
@@ -114,6 +130,9 @@
   message: >-
     {name} is {value} mm, but a wall or roof cannot hold less than no water. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. It is an amount of water. As in the present check, it counts with EHC only
   passes:
@@ -132,7 +151,17 @@
     {vertical_layers.lowest_building_fraction} of the lowest layer
     (vertical_layers.building_frac). Both are about the same buildings. Check which is
     right. They can differ if they come from different data.
+  suggestion: >-
+    If land_cover.bldgs.sfr is the trusted source, review whether the
+    vertical_layers.building_frac profile should be rescaled. If
+    vertical_layers.building_frac is the trusted source, review land_cover.bldgs.sfr and
+    manually rebalance the affected land-cover fractions so the total surface fraction
+    remains 1.0.
   gives: doubt
+  code: spartacus.lowest_layer_mismatch
+  category: LAND_COVER
+  reported_as: land_cover
+  reported_at: bldgs.sfr
   source: >-
     No paper. Radiation follows the layers, and the rest of the model the land cover. A
     difference of up to 0.0001 is not reported
@@ -153,6 +182,10 @@
     (vertical_layers.veg_frac). Both are about the same trees. Check which is
     right. They can differ if they come from different data.
   gives: doubt
+  code: spartacus.lowest_layer_mismatch
+  category: LAND_COVER
+  reported_as: land_cover
+  reported_at: evetr.sfr
   source: >-
     No paper. Radiation follows the layers, and the rest of the model the land cover. A
     difference of up to 0.0001 is not reported
@@ -174,6 +207,9 @@
     Delete state_limit from them to use that of the buildings, or give the
     buildings the mean.
   gives: doubt
+  code: building.facet_water_mismatch
+  category: PHYSICS
+  reported_as: building_facet_water_agree
   source: >-
     No paper. Both are the most surface water that they can hold. With EHC
     and SPARTACUS and without snow the roofs and walls hold the water of the building
@@ -202,6 +238,9 @@
     Delete wet_threshold from them to use that of the buildings, or give the
     buildings the mean.
   gives: doubt
+  code: building.facet_water_mismatch
+  category: PHYSICS
+  reported_as: building_facet_water_agree
   source: >-
     No paper. Both are the surface water above which they are fully wet. With EHC
     and SPARTACUS and without snow the roofs and walls hold the water of the building

@@ -7,6 +7,9 @@
     include_provisional is true. Set it to true, or leave these groups out: BEERS, EHC,
     NHood, SPARTACUS, STEBBS.
   gives: doubt
+  code: output.provisional_groups
+  category: MODEL_CONTROL
+  reported_as: output_provisional_groups
   source: >-
     No paper. The list of the groups is PROVISIONAL_OUTPUT_GROUPS in
     supy/data_model/output/contract.py
@@ -25,6 +28,9 @@
     data, which do not have it. For sample data, choose narp with ldown: air. If your own
     file has this radiation, give it another name.
   gives: doubt
+  code: forcing.sample_lacks_ldown
+  category: MODEL_CONTROL
+  reported_as: net_radiation_observed_ldown_sample_forcing
   source: >-
     No paper. The forcing file of the sample data has no values for incoming longwave
     radiation (ldown is -999). The name is all that is looked at, as in the present check
@@ -50,6 +56,10 @@
     of UTC, apart from daylight saving time. This is right in the time zone of London.
     Elsewhere, correct timezone.
   gives: doubt
+  code: output.timestamp_reference
+  category: MODEL_CONTROL
+  reported_as: output_daylight_timezone
+  reported_at: timestamp_reference
   source: No paper. Local standard time is UTC plus timezone
   passes:
   - timezone: 1
@@ -73,6 +83,9 @@
     first day of it (startdls). Give both startdls and enddls as days of the year, or
     choose local standard time (timestamp_reference: local_standard_time).
   gives: cannot run
+  code: output.timestamp_reference
+  category: MODEL_CONTROL
+  reported_as: output_daylight_timezone
   source: What the output setting means. No paper.
   passes:
   - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
@@ -91,6 +104,9 @@
     The output is to be stamped in daylight saving time, but the site does not give the
     last day of it (enddls). Give it as a day of the year, or choose local standard time (timestamp_reference: local_standard_time).
   gives: cannot run
+  code: output.timestamp_reference
+  category: MODEL_CONTROL
+  reported_as: output_daylight_timezone
   source: What the output setting means. No paper.
   passes:
   - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
@@ -106,6 +122,9 @@
     The output is to be written every {model.control.output.freq} seconds. Give a number
     above 0 that is a multiple of the time step.
   gives: cannot run
+  code: output.frequency_timestep
+  category: MODEL_CONTROL
+  reported_as: output_frequency_timestep
   source: What the number means. No paper.
   passes:
   - {model.control.output.freq: 3600}
@@ -119,6 +138,9 @@
     The output frequency (output.freq) is not a whole number of time steps (tstep):
     {all_sites.output_beyond_whole_steps} s are left over. Give a multiple of tstep.
   gives: cannot run
+  code: output.frequency_timestep
+  category: MODEL_CONTROL
+  reported_as: output_frequency_timestep
   source: What the output setting means. No paper.
   passes:
   - {model.control.tstep: 300, model.control.output.freq: 3600}
@@ -134,6 +156,10 @@
     output intervals: {all_sites.output_beyond_whole_day} s are left over. Give an
     output frequency (output.freq) that divides a day, or leave out stream_chunk.
   gives: cannot run
+  code: output.stream_chunk
+  category: MODEL_CONTROL
+  reported_as: output_stream_chunk
+  reported_at: stream_chunk
   source: Every output interval has to lie in one chunk (check_stream_chunk). No paper.
   passes:
   - {model.control.output.stream_chunk: 30, model.control.output.freq: 3600}
@@ -148,6 +174,9 @@
     The output is written in chunks of days, so its times have to be on the clock of the
     forcing. Choose timestamp_reference: follow for the output, or leave out stream_chunk.
   gives: cannot run
+  code: output.stream_chunk
+  category: MODEL_CONTROL
+  reported_as: output_stream_chunk
   source: With another clock rows would move to another chunk (check_stream_chunk). No paper.
   passes:
   - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: follow}

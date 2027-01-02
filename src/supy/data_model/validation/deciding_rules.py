@@ -4,7 +4,9 @@ The checks written as Python functions (``catalogue``) decide by default. With
 ``SUEWS_VALIDATOR=graph`` in the environment, a rule kept as data decides wherever it
 stands beside something that a function says (:data:`STANDS_BESIDE`). Everything else
 the functions say stays, also where a rule could not be judged or does not apply, so
-that no check is lost by the choice. The registry of the functions asks here, so the
+that no check is lost by the choice. A rule that replaces nothing stands alone: it is in
+no table, and reported all the same, under the id, the code and the category that its
+file gives it. The registry of the functions asks here, so the
 choice holds for ``suews validate``, for loading a configuration and for the check
 before a run alike. The sum of the land cover fractions is also held to the same limit
 outside the registry, where the model is handed over to the run.
@@ -46,13 +48,21 @@ from .required_fields import LAND_COVER_SURFACES
 from .saved_state import saved_facts, saved_field
 
 if TYPE_CHECKING:
+    import pandas as pd
+
+    from ..._run_period import RunPeriod
     from ..core.config import SUEWSConfig
-    from .catalogue.rules_core import ValidationContext, ValidationResult
+    from ..core.rule import Rule
+    from .catalogue.rules_core import (
+        RuleEvaluationRecord,
+        ValidationContext,
+        ValidationResult,
+    )
+    from .rule_binding import BoundRule
     from .rule_check import Finding, Report
 
 __all__ = [
     "ON_VALUES",
-    "PLACES",
     "REPLACED",
     "SETTING",
     "STANDS_BESIDE",
@@ -60,11 +70,18 @@ __all__ = [
     "DecidingRules",
     "Told",
     "decide_on_forcing",
+    "doubts_of_rules_alone",
+    "findings_of",
     "is_told",
+    "joined",
     "judge_rules",
+    "judge_run",
     "judged_once",
     "judging_once",
+    "records_of",
+    "refusals_of_rules_alone",
     "refused_values",
+    "rules_alone",
     "rules_decide",
 ]
 
@@ -76,9 +93,8 @@ _FUNCTIONS, _GRAPH = "functions", "graph"
 class Beside(NamedTuple):
     """What a rule stands beside: one of the things that a function says.
 
-    ``rule`` is the id of the function in the catalogue, ``words`` a regular expression
-    for its message there, as one function can say several things, and ``code`` the
-    problem code of a finding where the function itself says nothing. With
+    ``rule`` is the id of the function in the catalogue, and ``words`` a regular
+    expression for its message there, as one function can say several things. With
     ``is_on_files`` the rule decides on a file alone, not on a loaded model: the
     function takes there what the run can do without, such as a wall too many, and
     loading must not stop for it.
@@ -86,7 +102,6 @@ class Beside(NamedTuple):
 
     rule: str
     words: str
-    code: str
     is_on_files: bool = False
 
 
@@ -94,152 +109,116 @@ _IN_CANOPY = Beside(
     # The function says one of these two things at most: they share their words.
     "forcing_height",
     r"must (be greater than|exceed)",
-    "forcing.height_below_canopy",
 )
 
 _SOIL = "soil_observation_consistency"
-_DEFECT = "soil_observation.inconsistent"
-_OUT_OF_RANGE = "value.out_of_range"
 _WATER_SHARES = Beside(
     "water_distribution_routing",
     "Water distribution sum must be",
-    "land_cover.water_routing",
 )
 _START_ALBEDO = Beside(
     "vegetation_albedo_range",
     r"^(?!Relaxed).*alb_id \(.*\) must be in range \[alb_min, alb_max\]",
-    _OUT_OF_RANGE,
 )
 _OLD_START_ALBEDO = Beside(
     "vegetation_albedo_range",
     "^Relaxed initial-state bound",
-    "initial_state.albedo_relaxed_bound",
 )
 _LOWEST_LEAF_AREA = Beside(
     "vegetation_lai_min_positive",
     r"\.lai\.lai_min \(\S+\) must be at least",
-    _OUT_OF_RANGE,
 )
 _START_LEAF_AREA = Beside(
-    "vegetation_lai_min_positive", r"\.lai_id \(\S+\) must be at least", _OUT_OF_RANGE
+    "vegetation_lai_min_positive", r"\.lai_id \(\S+\) must be at least"
 )
 
-_ABOVE_ZERO = Beside(
-    "thermal_layers_positive", "must be positive in every thermal", "value.out_of_range"
-)
+_ABOVE_ZERO = Beside("thermal_layers_positive", "must be positive in every thermal")
 
 _FORCING_LIMITS = Beside(
     # The function counts a row without a value among those outside the limits.
     "forcing_data",
     r"outliers are found at|Wind speed \(`U`\) must be >=",
-    "forcing.invalid",
 )
 
-_RUN_PERIOD = Beside(
-    "forcing_data", r"^Forcing does not cover model\.control\.", "forcing.invalid"
-)
+_RUN_PERIOD = Beside("forcing_data", r"^Forcing does not cover model\.control\.")
 
+#: The rules that replace something, and what. One that is not here stands alone.
 STANDS_BESIDE: Mapping[str, Beside] = {
-    # No function says this. The finding goes with those on the forcing file.
-    "sunshine_while_the_sun_is_up": Beside(
-        "forcing_data", r"(?!)", "forcing.sunshine_at_night"
-    ),
     "forcing_starts_with_the_run": _RUN_PERIOD,
     "forcing_ends_with_the_run": _RUN_PERIOD,
     "observation_in_every_row_of_the_run": Beside(
         "run_period",
         r"^forcing column '\w+' (must contain valid data|is required) when",
-        "forcing.run_period",
     ),
     "forcing_value_is_finite": _FORCING_LIMITS,
     "forcing_value_within_limits": _FORCING_LIMITS,
     "forcing_driver_in_every_row": _FORCING_LIMITS,
-    "roughness_length_below_displacement": Beside(
-        "roughness_length_order", "", "value.wrong_order"
-    ),
-    "computed_roughness_not_zero": Beside(
-        "macdonald_roughness_length", "", "scheme.incompatible"
-    ),
+    "roughness_length_below_displacement": Beside("roughness_length_order", ""),
+    "computed_roughness_not_zero": Beside("macdonald_roughness_length", ""),
     "forcing_height_above_given_roughness": Beside(
-        "forcing_height_above_roughness", "", "value.wrong_order"
+        "forcing_height_above_roughness", ""
     ),
     "forcing_height_above_computed_roughness": Beside(
-        "forcing_height_above_computed_roughness", "", "forcing.height_below_canopy"
+        "forcing_height_above_computed_roughness", ""
     ),
     "forcing_height_above_canopy": _IN_CANOPY,
     "forcing_height_above_mean_building": _IN_CANOPY,
     "forcing_height_low_for_mean_building": Beside(
-        "forcing_height", r"minimum \(\S+ mean", "forcing.height_unusual"
+        "forcing_height", r"minimum \(\S+ mean"
     ),
     "forcing_height_low_for_tallest_building": Beside(
-        "forcing_height", r"minimum \(\S+ max", "forcing.height_unusual"
+        "forcing_height", r"minimum \(\S+ max"
     ),
     "forcing_height_high_for_mean_building": Beside(
-        "forcing_height", r"maximum \(\S+ mean", "forcing.height_unusual"
+        "forcing_height", r"maximum \(\S+ mean"
     ),
     "land_cover_sum": Beside(
         "land_cover",
         r"^(Surface fractions sum to|All surface fractions are zero)",
-        "land_cover.fraction_sum",
     ),
-    "hf08_needs_canopy": Beside("forced_rsl_canopy", "", "scheme.incompatible"),
-    "vg00_suits_buildings": Beside(
-        "heat_roughness_without_buildings", "", "scheme.unsuited_site"
-    ),
+    "hf08_needs_canopy": Beside("forced_rsl_canopy", ""),
+    "vg00_suits_buildings": Beside("heat_roughness_without_buildings", ""),
     "spartacus_needs_facet_storage_heat": Beside(
         "option_dependencies",
         "not supported with SPARTACUS when buildings are present",
-        "scheme.incompatible",
     ),
     "spartacus_without_observed_storage_heat": Beside(
-        "option_dependencies", "^Observed storage heat fluxes", "scheme.incompatible"
+        "option_dependencies", "^Observed storage heat fluxes"
     ),
     "hoegstrom_needs_most": Beside(
         "option_dependencies",
         "cannot be used with roughness_sublayer",
-        "scheme.incompatible",
     ),
-    "ohm_coefficients_without_qf": Beside(
-        "option_dependencies", "OHM is driven by Q", "scheme.coefficients_mismatch"
-    ),
+    "ohm_coefficients_without_qf": Beside("option_dependencies", "OHM is driven by Q"),
     "stebbs_storage_heat_needs_spartacus": Beside(
         "option_dependencies",
         "uses separate STEBBS roof and wall temperatures",
-        "scheme.incompatible",
     ),
     "stebbs_emissions_need_stebbs_storage_heat": Beside(
         "option_dependencies",
         r"^emissions: stebbs .* requires storage_heat",
-        "scheme.incompatible",
     ),
     "stebbs_emissions_need_spartacus": Beside(
         "option_dependencies",
         r"^emissions: stebbs .* requires SPARTACUS",
-        "scheme.incompatible",
     ),
     "dyohm_needs_surface_ratio": Beside(
         "dyohm_storage_inputs",
         r"lambda_c \(\S+\) must be greater than 0",
-        "value.out_of_range",
     ),
     "layer_heights_rise": Beside(
         "spartacus_geometry",
         r"height\[\d+\] \(\S+\) must be above",
-        "value.wrong_order",
     ),
     "layer_not_overfull": Beside(
         "spartacus_geometry",
         r"veg_frac\[\d+\] \(\S+\) exceeds 1",
-        "spartacus.fraction_sum",
     ),
     # The check of the numbers of the sites runs before all others and goes on deciding.
-    "each_site_has_its_own_number": Beside(
-        "site_gridiv_unique", "", "site.duplicate_gridiv"
-    ),
+    "each_site_has_its_own_number": Beside("site_gridiv_unique", ""),
     "sites_share_one_measured_soil": Beside(
         "soil_observation_consistency",
         "^Shared forcing requires matching",
-        "soil_observation.inconsistent",
     ),
     "layers_of_a_surface_above_zero": _ABOVE_ZERO,
     "layers_of_buildings_above_zero": _ABOVE_ZERO,
@@ -249,530 +228,409 @@ STANDS_BESIDE: Mapping[str, Beside] = {
     "output_groups_that_stay_the_same": Beside(
         "output_provisional_groups",
         "names provisional group",
-        "output.provisional_groups",
     ),
     "measured_longwave_not_from_the_sample": Beside(
         "net_radiation_observed_ldown_sample_forcing",
         "appears to be a sample forcing file",
-        "forcing.sample_lacks_ldown",
     ),
     "local_clock_differs_from_utc": Beside(
         "output_daylight_timezone",
         "uses a zero UTC offset",
-        "output.timestamp_reference",
     ),
     "envelope_is_used": Beside(
         "building_envelope_unused",
         "no scheme chosen for this run",
-        "field.unused_value",
     ),
     "envelope_given_for_each_height": Beside(
         "building_envelope_layers",
         "Give one list of layers for each vertical layer",
-        "building.envelope_height_mismatch",
     ),
     "roofs_and_walls_for_each_layer": Beside(
         "vertical_layer_dimensions",
         r"(roofs|walls): has \d+ elements|(layers|state (roofs|walls)) count \(",
-        "vertical_layers.dimension_mismatch",
         is_on_files=True,
     ),
     "envelope_that_ehc_can_use": Beside(
         "building_envelope_layers",
         r"no thermal layers can be computed for (roofs|walls)\[",
-        "value.out_of_range",
         is_on_files=True,
     ),
     "envelope_with_one_insulation_layer": Beside(
         "building_envelope_layers",
         "Mark at most one layer",
-        "building.several_insulation_layers",
     ),
     "snow_albedo_limits_in_order": Beside(
         "snow_parameter_order",
         r"snowalbmin \(\S+\) must be less than",
-        "value.wrong_order",
     ),
     "snow_water_limits_in_order": Beside(
         "snow_parameter_order",
         r"crwmin \(\S+\) must be less than",
-        "value.wrong_order",
     ),
     "irrigation_season_within_the_year": Beside(
-        "irrigation", "^Irrigation period wraps", "irrigation.season_unusual"
+        "irrigation", "^Irrigation period wraps"
     ),
     "irrigation_season_over_the_new_year": Beside(
-        "irrigation", "^Irrigation period does not wrap", "irrigation.season_unusual"
+        "irrigation", "^Irrigation period does not wrap"
     ),
     "stebbs_storage_heat_needs_stebbs": Beside(
         "option_dependencies",
         r"uses STEBBS storage heat and requires STEBBS",
-        "scheme.incompatible",
     ),
     "stebbs_emissions_need_stebbs": Beside(
         "option_dependencies",
         r"^emissions: stebbs .* requires STEBBS to be enabled",
-        "scheme.incompatible",
     ),
     "daylight_control_off_or_on": Beside(
         "daylight_control",
         r"daylight_control flag must be 0",
-        "value.not_allowed",
     ),
     "metabolism_needs_occupants": Beside(
         "occupants_metabolism",
         r"",
-        "stebbs.metabolism_without_occupants",
     ),
     "hot_water_share_within_limits": Beside(
         "stebbs_props",
         r"must be from 0 to 1 at every step",
-        "value.out_of_range",
     ),
     "snow_albedo_limits_are_fractions": Beside(
         "snow_parameter_order",
         r"snowalb(min|max) \(\S+\) must be in range",
-        "value.out_of_range",
     ),
     "snow_water_limits_are_fractions": Beside(
         "snow_parameter_order",
         r"crw(min|max) \(\S+\) must be in range",
-        "value.out_of_range",
     ),
     "irrigation_in_the_northern_warm_season": Beside(
         "irrigation",
         r"^Irrigation period .* falls outside the typical warm season for Northern",
-        "irrigation.season_unusual",
     ),
     "irrigation_in_the_southern_warm_season": Beside(
         "irrigation",
         r"^Irrigation period .* falls outside the typical warm season for Southern",
-        "irrigation.season_unusual",
     ),
     "traffic_rate_basis_known": Beside(
         "traffic_rate_basis",
         r"",
-        "value.not_allowed",
     ),
     "daylight_saving_has_both_days": Beside(
         "geographic",
         r"^Only (startdls|enddls) is set",
-        "geography.dls_incomplete",
     ),
     "output_clock_has_first_day_of_daylight_saving": Beside(
         "output_daylight_timezone",
         r"^Output timestamp reference validation failed",
-        "output.timestamp_reference",
     ),
     "output_clock_has_last_day_of_daylight_saving": Beside(
         "output_daylight_timezone",
         r"^Output timestamp reference validation failed",
-        "output.timestamp_reference",
     ),
     "output_frequency_above_zero": Beside(
         "output_frequency_timestep",
         r"^Output frequency must be positive",
-        "output.frequency_timestep",
     ),
-    "heating_setpoint_usual": Beside(
-        "setpoint", "heating_air has unusually high", "stebbs.setpoint_unusual"
-    ),
-    "cooling_setpoint_usual": Beside(
-        "setpoint", "cooling_air has unusually low", "stebbs.setpoint_unusual"
-    ),
+    "heating_setpoint_usual": Beside("setpoint", "heating_air has unusually high"),
+    "cooling_setpoint_usual": Beside("setpoint", "cooling_air has unusually low"),
     "capacitance_from_material_values": Beside(
         "rcmethod",
         "material parameters will be used for parameterisation",
-        "stebbs.facet_parameters_used",
     ),
     "irrigation_day_is_on_or_off": Beside(
-        "irrigation_weekday_flags", r"^.*irrigation\.daywat flags", "value.not_allowed"
+        "irrigation_weekday_flags", r"^.*irrigation\.daywat flags"
     ),
     "irrigation_season_has_both_days": Beside(
         "irrigation",
         r"Both ie_start and ie_end must be specified together",
-        "irrigation.window_incomplete",
     ),
     "irrigation_days_are_in_the_year": Beside(
         "irrigation",
         r"^ie_(start|end)=366 is invalid",
-        "value.out_of_range",
         is_on_files=True,
     ),
     "daylight_saving_days_are_in_the_year": Beside(
         "geographic",
         r"^(startdls|enddls)=366 is invalid",
-        "value.out_of_range",
     ),
     "output_frequency_in_whole_steps": Beside(
         "output_frequency_timestep",
         r"must be a multiple of timestep",
-        "output.frequency_timestep",
     ),
     "output_in_chunks_divides_the_day": Beside(
         "output_stream_chunk",
         r"needs an output frequency that divides",
-        "output.stream_chunk",
     ),
     "output_in_chunks_keeps_the_forcing_clock": Beside(
         "output_stream_chunk",
         r"keeps output timestamps on",
-        "output.stream_chunk",
     ),
-    "soil_store_has_depth": Beside(
-        "soil_depth_capacity", "", "land_cover.soil_depth_zero"
-    ),
+    "soil_store_has_depth": Beside("soil_depth_capacity", ""),
     "soil_store_capacity_not_negative": Beside(
-        "land_cover", r"has soil_store_capacity=\S+ mm; the smallest", _OUT_OF_RANGE
+        "land_cover", r"has soil_store_capacity=\S+ mm; the smallest"
     ),
     "soil_water_within_small_store": Beside(
         "land_cover",
         r"has initial soilstore\w* [^n]\S* mm.* outside \[0, ",
-        _OUT_OF_RANGE,
     ),
     "soil_water_that_stays_within_store": Beside(
         "land_cover",
         r"has initial soilstore\w* .* above soil_store_capacity=",
-        _OUT_OF_RANGE,
     ),
-    "soil_does_not_start_dry": Beside(
-        "land_cover", "so its soil starts dry", "initial_state.soil_dry_start"
-    ),
-    "measured_soil_layer_starts_at_top": Beside(_SOIL, "with layer_top zero", _DEFECT),
-    "measured_soil_is_there": Beside(_SOIL, "positive non-water area", _DEFECT),
-    "measured_soil_has_depth": Beside(
-        _SOIL, "requires finite positive soil_depth", _DEFECT
-    ),
+    "soil_does_not_start_dry": Beside("land_cover", "so its soil starts dry"),
+    "measured_soil_layer_starts_at_top": Beside(_SOIL, "with layer_top zero"),
+    "measured_soil_is_there": Beside(_SOIL, "positive non-water area"),
+    "measured_soil_has_depth": Beside(_SOIL, "requires finite positive soil_depth"),
     "measured_soil_has_store": Beside(
-        _SOIL, "requires finite positive soil_store_capacity", _DEFECT
+        _SOIL, "requires finite positive soil_store_capacity"
     ),
     "measured_soil_layer_as_deep_as_soil": Beside(
-        _SOIL, r"layer_depth \S+ m must match the soil_depth", _DEFECT
+        _SOIL, r"layer_depth \S+ m must match the soil_depth"
     ),
     "measured_soil_holds_its_store": Beside(
-        _SOIL, r"requires land_cover\.<surface>\.soil_field_capacity", _DEFECT
+        _SOIL, r"requires land_cover\.<surface>\.soil_field_capacity"
     ),
-    "drainage_equation_chosen": Beside(
-        "drainage_equation", "", "land_cover.no_drainage_equation"
-    ),
+    "drainage_equation_chosen": Beside("drainage_equation", ""),
     "water_shares_add_up": _WATER_SHARES,
     "water_goes_where_it_can": Beside(
         "water_distribution_routing",
         "Disallowed water distribution field",
-        "land_cover.water_routing",
     ),
     "irrigation_numbers_not_negative": Beside(
-        "numbers_not_negative", r"irrigation\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"irrigation\.\S+ cannot be"
     ),
-    "snow_numbers_not_negative": Beside(
-        "numbers_not_negative", r"snow\.\S+ cannot be", _OUT_OF_RANGE
-    ),
+    "snow_numbers_not_negative": Beside("numbers_not_negative", r"snow\.\S+ cannot be"),
     "anthropogenic_heat_profile_not_negative": Beside(
-        "numbers_not_negative", r"\.ahprof_24hr\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.ahprof_24hr\.\S+ cannot be"
     ),
     "anthropogenic_heat_numbers_not_negative": Beside(
-        "numbers_not_negative", r"heat\.(qf_a|ah_min|popdensdaytime)\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"heat\.(qf_a|ah_min|popdensdaytime)\.\S+ cannot be"
     ),
     "anthropogenic_co2_numbers_not_negative": Beside(
-        "numbers_not_negative", r"co2\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"co2\.\S+ cannot be"
     ),
     "appliance_profile_not_negative": Beside(
-        "numbers_not_negative", r"\.profile_appliance\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.profile_appliance\.\S+ cannot be"
     ),
     "metabolism_profile_not_negative": Beside(
-        "numbers_not_negative", r"\.profile_metabolism\.\S+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.profile_metabolism\.\S+ cannot be"
     ),
     # The function on a missing block is asked of a loaded model alone.
-    "drainage_is_given": Beside(
-        "drainage_coefficients", "Missing drainage block", "field.missing"
-    ),
+    "drainage_is_given": Beside("drainage_coefficients", "Missing drainage block"),
     "water_has_no_shares": Beside(
         "water_distribution_routing",
         "Water surface should not have",
-        "land_cover.water_routing",
     ),
     "wet_threshold_not_negative": Beside(
-        "numbers_not_negative", r"\.wet_threshold cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.wet_threshold cannot be"
     ),
     "soil_numbers_not_negative": Beside(
         "numbers_not_negative",
         r"\.(soil_depth|saturated_hydraulic_conductivity) cannot be",
-        _OUT_OF_RANGE,
     ),
     "drainage_numbers_not_negative": Beside(
-        "numbers_not_negative", r"\.drain_coef_[12] cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.drain_coef_[12] cannot be"
     ),
     "water_state_limit_not_negative": Beside(
         "numbers_not_negative",
         r"land_cover\.water\.state_limit cannot be",
-        _OUT_OF_RANGE,
     ),
     "conductance_not_negative": Beside(
-        "numbers_not_negative", r": conductance\.\w+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r": conductance\.\w+ cannot be"
     ),
     "plant_numbers_not_negative": Beside(
-        "numbers_not_negative", r"\.max_conductance cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"\.max_conductance cannot be"
     ),
     "plant_co2_numbers_not_negative": Beside(
         "numbers_not_negative",
         r"\.((alpha|beta|theta)_bio_co2|resp_a) cannot be",
-        _OUT_OF_RANGE,
     ),
     "albedo_limits_in_order": Beside(
-        "vegetation_albedo_range", "alb_min .* must be less than", "value.wrong_order"
+        "vegetation_albedo_range", "alb_min .* must be less than"
     ),
     "start_albedo_not_below_lowest": _START_ALBEDO,
     "start_albedo_not_above_highest": _START_ALBEDO,
     "old_start_albedo_not_below_lowest": _OLD_START_ALBEDO,
     "old_start_albedo_not_above_highest": _OLD_START_ALBEDO,
     "ground_reflects_no_more_than_it_gets": Beside(
-        "spartacus_direct_albedo", r"ground_albedo_dir_mult_fact \(", _OUT_OF_RANGE
+        "spartacus_direct_albedo", r"ground_albedo_dir_mult_fact \("
     ),
     "porosity_limits_in_order": Beside(
-        "deciduous_porosity_range", "must be less than pormax_dec", "value.wrong_order"
+        "deciduous_porosity_range", "must be less than pormax_dec"
     ),
     "evergreen_tree_height_above_zero": Beside(
-        "morphology", r"but evetr\.height_evergreen_tree = ", _OUT_OF_RANGE
+        "morphology", r"but evetr\.height_evergreen_tree = "
     ),
     "deciduous_tree_height_above_zero": Beside(
-        "morphology", r"but dectr\.height_deciduous_tree = ", _OUT_OF_RANGE
+        "morphology", r"but dectr\.height_deciduous_tree = "
     ),
     "evergreen_tree_frontal_area_above_zero": Beside(
-        "morphology", r"but evetr\.fai_evergreen_tree = ", _OUT_OF_RANGE
+        "morphology", r"but evetr\.fai_evergreen_tree = "
     ),
     "deciduous_tree_frontal_area_above_zero": Beside(
-        "morphology", r"but dectr\.fai_deciduous_tree = ", _OUT_OF_RANGE
+        "morphology", r"but dectr\.fai_deciduous_tree = "
     ),
     "evergreen_tree_frontal_area_usual": Beside(
         "macdonald_tree_frontal_area",
         r"fai_evergreen_tree \(",
-        "land_cover.frontal_area",
     ),
     "deciduous_tree_frontal_area_usual": Beside(
         "macdonald_tree_frontal_area",
         r"fai_deciduous_tree \(",
-        "land_cover.frontal_area",
     ),
-    "leaf_area_above_zero": Beside(
-        "vegetation_lai_max_positive", r"\.lai\.lai_max", _OUT_OF_RANGE
-    ),
+    "leaf_area_above_zero": Beside("vegetation_lai_max_positive", r"\.lai\.lai_max"),
     "leaf_area_limits_in_order": Beside(
-        "land_cover_parameters_present", r": lai_min \(", "value.wrong_order"
+        "land_cover_parameters_present", r": lai_min \("
     ),
     "lowest_leaf_area_for_growth": _LOWEST_LEAF_AREA,
     "lowest_leaf_area_for_fall": _LOWEST_LEAF_AREA,
     "start_leaf_area_for_growth": _START_LEAF_AREA,
     "start_leaf_area_for_fall": _START_LEAF_AREA,
     # --- buildings and vertical layers
-    "building_height_above_zero": Beside(
-        "morphology", r"but bldgs\.bldgh = ", _OUT_OF_RANGE
-    ),
-    "building_frontal_area_above_zero": Beside(
-        "morphology", r"but bldgs\.faibldg = ", _OUT_OF_RANGE
-    ),
+    "building_height_above_zero": Beside("morphology", r"but bldgs\.bldgh = "),
+    "building_frontal_area_above_zero": Beside("morphology", r"but bldgs\.faibldg = "),
     "wall_radiation_adds_up": Beside(
         "archetype_properties",
         r"^Facet wall: .* must sum to 1",
-        "building.facet_radiation_sum",
     ),
     "wall_outer_capacity_share_above_zero": Beside(
         "stebbs_outer_capacity_share",
         r"heat capacity of the wall outside",
-        "stebbs.capacity_share_out_of_range",
     ),
     "wall_outer_capacity_share_below_one": Beside(
         "stebbs_outer_capacity_share",
         r"heat capacity of the wall outside",
-        "stebbs.capacity_share_out_of_range",
     ),
     "roof_radiation_adds_up": Beside(
         "archetype_properties",
         r"^Facet roof: .* must sum to 1",
-        "building.facet_radiation_sum",
     ),
     "roof_outer_capacity_share_above_zero": Beside(
         "stebbs_outer_capacity_share",
         r"heat capacity of the roof outside",
-        "stebbs.capacity_share_out_of_range",
     ),
     "roof_outer_capacity_share_below_one": Beside(
         "stebbs_outer_capacity_share",
         r"heat capacity of the roof outside",
-        "stebbs.capacity_share_out_of_range",
     ),
     "archetype_height_as_mean_building": Beside(
         "building_tree_heights_agree",
         r"from the STEBBS building_archetype",
-        "building.height_archetype_mismatch",
     ),
     "layers_start_at_ground": Beside(
-        "spartacus_geometry", r"height\[0\] \(\S+\) must be 0", _OUT_OF_RANGE
+        "spartacus_geometry", r"height\[0\] \(\S+\) must be 0"
     ),
     "building_fraction_not_negative": Beside(
         "vertical_layer_dimensions",
         r"building_frac must be finite",
-        _OUT_OF_RANGE,
     ),
     "building_fraction_at_most_one": Beside(
         "vertical_layer_dimensions",
         r"building_frac must be finite",
-        _OUT_OF_RANGE,
     ),
     "building_fraction_falls_with_height": Beside(
         "vertical_layer_dimensions",
         r"building_frac cannot increase",
-        "value.wrong_order",
     ),
     "vegetation_fraction_not_negative": Beside(
         "spartacus_geometry",
         r"veg_frac\[\d+\] \(\S+\) must not be below 0",
-        _OUT_OF_RANGE,
     ),
     "vegetation_starts_at_ground": Beside(
         "spartacus_geometry",
         r"veg_frac\[0\] must be greater than 0",
-        "spartacus.ground_veg_missing",
     ),
     "building_scale_above_zero": Beside(
         "spartacus_geometry",
         r"building_scale\[\d+\] \(\S+\) must be above",
-        _OUT_OF_RANGE,
     ),
     "vegetation_scale_above_zero": Beside(
         "spartacus_geometry",
         r"veg_scale\[\d+\] \(\S+\) must be above",
-        _OUT_OF_RANGE,
     ),
     "mean_building_within_layers": Beside(
         "spartacus_geometry",
         r"has bldgh=\S+ exceeding",
-        "spartacus.height_exceeds_domain",
     ),
     "archetype_building_within_layers": Beside(
         "spartacus_geometry",
         r"has archetype_height=\S+ exceeding",
-        "spartacus.height_exceeds_domain",
     ),
     "tallest_tree_within_layers": Beside(
         "spartacus_geometry",
         r"max_tree \(\S+\) exceeds all",
-        "spartacus.height_exceeds_domain",
     ),
     "vegetation_ends_with_trees": Beside(
         "spartacus_geometry",
         r"veg_frac\[\d+\] should be zero",
-        "spartacus.veg_above_canopy",
     ),
     "vegetation_scale_ends_with_trees": Beside(
         "spartacus_geometry",
         r"veg_scale\[\d+\] should be zero",
-        "spartacus.veg_above_canopy",
     ),
     "mean_building_as_in_layers": Beside(
         "building_tree_heights_agree",
         r"from the mean building height implied",
-        "building.height_profile_mismatch",
     ),
     "evergreen_trees_below_vegetation_top": Beside(
         "building_tree_heights_agree",
         r"tree height land_cover\.evetr",
-        "spartacus.tree_above_vegetation",
     ),
     "deciduous_trees_below_vegetation_top": Beside(
         "building_tree_heights_agree",
         r"tree height land_cover\.dectr",
-        "spartacus.tree_above_vegetation",
     ),
     "building_number_not_negative": Beside(
-        "site_scheme_scalars_present", r"properties\.n_buildings \(", _OUT_OF_RANGE
+        "site_scheme_scalars_present", r"properties\.n_buildings \("
     ),
     "height_deviation_not_negative": Beside(
-        "site_scheme_scalars_present", r"properties\.h_std \(", _OUT_OF_RANGE
+        "site_scheme_scalars_present", r"properties\.h_std \("
     ),
-    "envelope_with_wall_and_roof": Beside(
-        "envelope_building_slab", "needs both", "building.envelope_incomplete"
-    ),
+    "envelope_with_wall_and_roof": Beside("envelope_building_slab", "needs both"),
     "envelope_gives_building_slab": Beside(
-        "envelope_building_slab", "no thermal layers can be computed", _OUT_OF_RANGE
+        "envelope_building_slab", "no thermal layers can be computed"
     ),
-    "building_layers_as_in_envelope": Beside(
-        "envelope_building_slab", "is not used", "building.slab_layers_mismatch"
-    ),
+    "building_layers_as_in_envelope": Beside("envelope_building_slab", "is not used"),
     "wall_layers_as_in_envelope": Beside(
-        "envelope_facet_layers_agree", "from the walls", "building.facet_layers_mismatch"
+        "envelope_facet_layers_agree", "from the walls"
     ),
     "roof_layers_as_in_envelope": Beside(
-        "envelope_facet_layers_agree", "from the roofs", "building.facet_layers_mismatch"
+        "envelope_facet_layers_agree", "from the roofs"
     ),
     "spartacus_has_streams": Beside(
-        "spartacus_inputs_present", r"n_stream_\w+ must be positive", _OUT_OF_RANGE
+        "spartacus_inputs_present", r"n_stream_\w+ must be positive"
     ),
     "vegetation_regions_one_or_two": Beside(
         "spartacus_inputs_present",
         r"n_vegetation_region_\w+ must be 1 or 2",
-        "value.not_allowed",
     ),
     "roof_direct_albedo_at_most_one": Beside(
-        "spartacus_direct_albedo", r"roof_albedo_dir_mult_fact times", _OUT_OF_RANGE
+        "spartacus_direct_albedo", r"roof_albedo_dir_mult_fact times"
     ),
     "light_lost_in_air_not_negative": Beside(
-        "numbers_not_negative", r"spartacus\.air_ext_\w+ cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", r"spartacus\.air_ext_\w+ cannot be"
     ),
     "mirror_part_of_walls_not_negative": Beside(
-        "numbers_not_negative", "wall_specular_frac cannot be", _OUT_OF_RANGE
+        "numbers_not_negative", "wall_specular_frac cannot be"
     ),
     "roof_and_wall_water_store_not_negative": Beside(
         "numbers_not_negative",
         r"vertical_layers\.\S+\.soil_store_capacity cannot be",
-        _OUT_OF_RANGE,
     ),
     "lowest_layer_as_building_cover": Beside(
         "land_cover",
         "from SPARTACUS lowest-layer building fraction",
-        "spartacus.lowest_layer_mismatch",
     ),
     "lowest_layer_as_tree_cover": Beside(
         "land_cover",
         "from SPARTACUS lowest-layer tree fraction",
-        "spartacus.lowest_layer_mismatch",
     ),
     "building_state_limit_as_in_layers": Beside(
-        "building_facet_water_agree", r"state_limit \(", "building.facet_water_mismatch"
+        "building_facet_water_agree", r"state_limit \("
     ),
     "building_wet_threshold_as_in_layers": Beside(
         "building_facet_water_agree",
         r"wet_threshold \(",
-        "building.facet_water_mismatch",
     ),
 }
-
-#: Where a finding is placed whose first value is only the reason why the rule applies,
-#: or what the value at fault is held against: the end of the path to it.
-PLACES = {
-    "building_layers_as_in_envelope": "bldgs.thermal_layers",
-    "building_scale_above_zero": "building_scale",
-    "drainage_is_given": "storage_drain_params",
-    "envelope_gives_building_slab": "envelope",
-    "envelope_with_wall_and_roof": "envelope",
-    "ground_reflects_no_more_than_it_gets": "ground_albedo_dir_mult_fact",
-    "hf08_needs_canopy": "roughness_sublayer",
-    "hoegstrom_needs_most": "stability",
-    "local_clock_differs_from_utc": "timestamp_reference",
-    "lowest_layer_as_building_cover": "bldgs.sfr",
-    "lowest_layer_as_tree_cover": "evetr.sfr",
-    "output_in_chunks_divides_the_day": "stream_chunk",
-    "roof_direct_albedo_at_most_one": "roof_albedo_dir_mult_fact",
-    "roof_outer_capacity_share_above_zero": "thickness_roof_outer",
-    "roof_outer_capacity_share_below_one": "thickness_roof_outer",
-    "vegetation_ends_with_trees": "veg_frac",
-    "vegetation_scale_above_zero": "veg_scale",
-    "vegetation_scale_ends_with_trees": "veg_scale",
-    "vg00_suits_buildings": "roughness_length_heat",
-    "wall_outer_capacity_share_above_zero": "thickness_wall_outer",
-    "wall_outer_capacity_share_below_one": "thickness_wall_outer",
-    "water_goes_where_it_can": "waterdist",
-}
-
 
 #: The rule id of a finding on a single value.
 ON_VALUES = "value_in_use"
@@ -883,6 +741,8 @@ _PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 
 #: Whether the present check judges its document once, by the rules kept as data.
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
+#: Whether a report is being made, which has the doubts.
+_IN_A_REPORT: ContextVar[bool] = ContextVar("supy_in_a_report", default=False)
 
 #: What the rules said on the models and documents last judged, by a digest of each.
 _REPORTS: dict[tuple[bool, bytes], Report] = {}
@@ -906,11 +766,12 @@ def judging_once(source: Any, *, continued: bool) -> Generator[None]:
         and not continued
         and (not isinstance(source, BaseModel) or spelling(source) is not None)
     )
-    token = _ONCE.set(is_once)
+    token, in_a_report = _ONCE.set(is_once), _IN_A_REPORT.set(True)
     try:
         yield
     finally:
         _ONCE.reset(token)
+        _IN_A_REPORT.reset(in_a_report)
 
 
 @contextmanager
@@ -942,6 +803,97 @@ def judge_rules(
         return None
     beside = {subject.rule for subject in STANDS_BESIDE.values()}
     return None if beside.isdisjoint(functions) else DecidingRules(context)
+
+
+def rules_alone(*about: str) -> tuple[BoundRule, ...]:
+    """Return the rules that no function stands beside.
+
+    They are those on the configuration, or those *about* the forcing file or the rows
+    of the run.
+    """
+    from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
+
+    return tuple(
+        bound
+        for bound in compile_rules()
+        if bound.rule.name not in STANDS_BESIDE
+        and (bound.is_about & {*about} if about else not bound.is_on_a_file)
+    )
+
+
+def _by_name() -> dict[str, Rule]:
+    """Return each rule by its name."""
+    from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
+
+    return {bound.rule.name: bound.rule for bound in compile_rules()}
+
+
+def records_of(
+    rules: Iterable[BoundRule],
+    reports: Sequence[Report],
+    unheard: tuple[str, str] = ("not_applicable", "inapplicable_physics"),
+) -> list[RuleEvaluationRecord]:
+    """Return how each of *rules* was judged in *reports*, by the id it is told under.
+
+    *unheard* is the status and the reason where there is no report, as the rules could
+    not be asked.
+    """
+    from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+        RuleEvaluationRecord,
+    )
+
+    names: dict[str, set[str]] = {}
+    for bound in rules:
+        names.setdefault(bound.rule.rule_id, set()).add(bound.rule.name)
+    records = []
+    for rule_id, own in names.items():
+        found = [f for report in reports for f in report.findings if f.rule in own]
+        held = [n for report in reports for n in report.not_checked if n.rule in own]
+        status, reason = unheard
+        if held:
+            status, reason = "blocked", "invalid_input"
+        elif any(done.rule in own for report in reports for done in report.judged):
+            status, reason = "completed", None
+        elif reports:
+            status, reason = "not_applicable", "inapplicable_physics"
+        stops = any(finding.gives == "cannot run" for finding in found)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rule_id,
+                status=status,
+                reason=reason,
+                verdict="needs_input" if stops else "notice" if found else None,
+                blocks=stops,
+                issue_count=len(found),
+                blocked_by=tuple(dict.fromkeys(p for one in held for p in one.needs)),
+            )
+        )
+    return records
+
+
+def joined(
+    records: Iterable[RuleEvaluationRecord], more: Iterable[RuleEvaluationRecord]
+) -> list[RuleEvaluationRecord]:
+    """Return *records* with *more*, and one record for each id.
+
+    A rule that stands alone can be told under the id of a check that there is.
+    """
+    found = list(records)
+    places = {record.rule_id: at for at, record in enumerate(found)}
+    for record in more:
+        if (at := places.get(record.rule_id)) is None:
+            places[record.rule_id] = len(found)
+            found.append(record)
+        elif record.issue_count:
+            old = found[at]
+            takes_over = record.blocks or old.verdict is None
+            found[at] = replace(
+                record if old.status == "not_applicable" else old,
+                verdict=record.verdict if takes_over else old.verdict,
+                blocks=old.blocks or record.blocks,
+                issue_count=old.issue_count + record.issue_count,
+            )
+    return found
 
 
 def says(message: str, words: str) -> bool:
@@ -1042,10 +994,13 @@ def decide_on_forcing(
     facts: Mapping[str, Any],
     *,
     doubts_out: list[RuleFinding] | None = None,
+    alone_out: list[Report] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Return what the rules find in the forcing, and what of *said* still counts.
 
-    What is found stops the run. A doubt does not, and is added to *doubts_out*.
+    What is found stops the run. A doubt does not, and is added to *doubts_out*. What the
+    rules say that stand alone is added to *alone_out*, for :func:`findings_of` and
+    :func:`records_of`. Without it what stops the run is among what is found.
 
     *said* are the texts of a function about one file, or about the rows of the run. The
     rules are judged on the *facts* about the same, with the *document* beside them. A
@@ -1057,7 +1012,14 @@ def decide_on_forcing(
     from .rule_binding import compile_rules  # ruff: ignore[import-outside-top-level]
     from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
-    rules = tuple(bound for bound in compile_rules() if bound.is_on_a_file)
+    has_rows = f"{RUN}.time.rows" in facts
+    rules = tuple(
+        bound
+        for bound in compile_rules()
+        if bound.is_on_a_file
+        # On the run, one that stands alone is judged once, with all facts about it.
+        and (bound.rule.name in STANDS_BESIDE or has_rows or RUN not in bound.is_about)
+    )
     report = check_config(document, rules=rules, files=facts)
     judged = {(done.rule, done.column) for done in report.judged}
     beside: dict[tuple[str, str | None], list[bool]] = {}
@@ -1081,30 +1043,131 @@ def decide_on_forcing(
 
     found = [finding for finding in report.findings if finding.rule]
     if doubts_out is not None:
-        doubts_out += [_doubt(one, document) for one in found if one.gives == "doubt"]
+        doubts_out += findings_of(found, document, "doubt")
+    if alone_out is not None:
+        alone = _by_rules_alone(report)
+        alone_out.append(alone)
+        found = [finding for finding in found if finding not in alone.findings]
     return (
         [one.message for one in found if one.gives == "cannot run"],
         [text for text in said if not is_settled(text)],
     )
 
 
-def _doubt(finding: Finding, document: Mapping[str, Any]) -> RuleFinding:
-    """Return a doubt about the forcing with its site, which the message names.
+def _by_rules_alone(report: Report) -> Report:
+    """Return the part of *report* by the rules that stand alone."""
 
-    It is placed at what the values of the site have in common, as any may be wrong.
+    def theirs(said: Iterable[Any]) -> tuple[Any, ...]:
+        return tuple(s for s in said if s.rule and s.rule not in STANDS_BESIDE)
+
+    return replace(
+        report,
+        findings=theirs(report.findings),
+        not_checked=theirs(report.not_checked),
+        judged=theirs(report.judged),
+    )
+
+
+def findings_of(
+    found: Iterable[Finding], document: Mapping[str, Any], gives: str
+) -> list[RuleFinding]:
+    """Return those of *found* about the forcing that are a doubt, or stop the run."""
+    rules = _by_name()
+    return [
+        _on_forcing(one, rules[one.rule], document)
+        for one in found
+        if one.gives == gives
+    ]
+
+
+def judge_run(
+    document: SUEWSConfig | Mapping[str, Any],
+    df_run: pd.DataFrame,
+    times: tuple[RunPeriod, pd.DatetimeIndex, int],
+) -> Report | None:
+    """Return what the rules that stand alone say on the rows of a run.
+
+    *times* has what ``run_times`` takes. There is no report without the setting, or
+    without such a rule.
+    """
+    from .forcing_facts import (  # ruff: ignore[import-outside-top-level]
+        RUN,
+        run_facts,
+        run_times,
+    )
+    from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
+
+    if not rules_decide() or not (rules := rules_alone(RUN)):
+        return None
+    facts = run_facts(df_run) | run_times(*times)
+    return _by_rules_alone(check_config(document, rules=rules, files=facts))
+
+
+def _on_forcing(
+    finding: Finding, rule: Rule, document: Mapping[str, Any]
+) -> RuleFinding:
+    """Return a finding about the forcing with its site, which the message names.
+
+    It is placed at what the values of the site have in common, as any may be wrong. One
+    on the forcing alone has no place, so that two of them stay two.
     """
     from ..core.site import Site  # ruff: ignore[import-outside-top-level]
+    from .forcing_facts import FORCING_FILE  # ruff: ignore[import-outside-top-level]
     from .rules.typed_view import read_scalar  # ruff: ignore[import-outside-top-level]
 
-    beside, message = STANDS_BESIDE[finding.rule], finding.message
+    message = finding.message
     steps = [p.split(".") for p in finding.paths if site_of(p) is not None]
     common = takewhile(lambda step: len(set(step)) == 1, zip(*steps, strict=False))
     path = ".".join(step[0] for step in common) or finding.paths[0]
     if (index := site_of(path)) is not None:
         unnamed = Site.model_fields["name"].default
-        name = read_scalar(document["sites"][index], "name", unnamed)
+        if isinstance(document, BaseModel):
+            name = document.sites[index].name
+        else:
+            name = read_scalar(document["sites"][index], "name", unnamed)
         message = f"Site '{name}': {message}"
-    return RuleFinding(beside.rule, message, beside.code, path, index)
+    return RuleFinding(
+        rule.rule_id,
+        message,
+        rule.code,
+        None if path == FORCING_FILE else path,
+        index,
+        finding.suggestion,
+        rule.category,
+    )
+
+
+def _of_rules_alone(config: SUEWSConfig, gives: str) -> list[RuleFinding]:
+    """Return what the rules that stand alone find in *config*.
+
+    Without the setting they are not asked, nor where a document is judged once.
+    """
+    if not rules_decide() or judged_once() or not rules_alone():
+        return []
+    rules = _by_name()
+    return [
+        RuleFinding(
+            rule_id=rules[finding.rule].rule_id,
+            message=finding.message,
+            code=rules[finding.rule].code,
+            path=_place(rules[finding.rule], finding.paths),
+            site_index=site_of(*finding.paths),
+            fix=finding.suggestion,
+            category=rules[finding.rule].category,
+        )
+        for finding in _by_rules_alone(_report_on(config)).findings
+        if finding.gives == gives
+    ]
+
+
+def refusals_of_rules_alone(config: SUEWSConfig) -> list[RuleFinding]:
+    """Return why *config* cannot run, by the rules that stand alone."""
+    return _of_rules_alone(config, "cannot run")
+
+
+def doubts_of_rules_alone(config: SUEWSConfig) -> list[RuleFinding]:
+    """Return what the rules that stand alone doubt in *config*, unless a report does."""
+    return [] if _IN_A_REPORT.get() else _of_rules_alone(config, "doubt")
 
 
 def refused_values(
@@ -1164,6 +1227,7 @@ class DecidingRules:
                 judged, files=saved_facts(context.saved_states, context.saved_file)
             )
         )
+        self._rules = _by_name()
         self._beside = {
             name: subject
             for name, subject in STANDS_BESIDE.items()
@@ -1243,10 +1307,23 @@ class DecidingRules:
         if failure is not None:
             raise failure
 
+    def alone(self) -> tuple[list[ValidationResult], list[RuleEvaluationRecord]]:
+        """Return what the rules that stand alone find, and how each was judged."""
+        results = []
+        for finding in _by_rules_alone(self._report).findings:
+            rule = self._rules[finding.rule]
+            index, place = site_of(*finding.paths), _place(rule, finding.paths)
+            made = self._made(finding, index, place, rule.category, rule.code)
+            made.rule_id = rule.rule_id
+            results.append(made)
+        return results, records_of(rules_alone(), [self._report])
+
     def _held(self) -> dict[_Subject, set[int | None]]:
         """Return the sites at which a rule on each subject was held back."""
         held: dict[Beside, set[int | None]] = {}
         for rule in self._report.not_checked:
+            if rule.rule not in STANDS_BESIDE:
+                continue
             sites = held.setdefault(STANDS_BESIDE[rule.rule], set())
             sites.update(site_of(path) for path in rule.needs)
         return held
@@ -1260,7 +1337,9 @@ class DecidingRules:
         subject, site = key
         report = self._report
         judged = {
-            done.site for done in report.judged if STANDS_BESIDE[done.rule] == subject
+            done.site
+            for done in report.judged
+            if STANDS_BESIDE.get(done.rule) == subject
         }
         held = self._held().get(subject, set())
         failed = {at for about, at in found if about == subject}
@@ -1304,14 +1383,9 @@ class DecidingRules:
         self, key: _Subject, finding: Finding, old: list[ValidationResult]
     ) -> ValidationResult:
         """Return *finding* as a result, at the place of the one that it replaces."""
-        from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
-            RulesRegistry,
-        )
-
-        subject, index = key
-        category = RulesRegistry.get_metadata(subject.rule).category
-        place = _place(finding.rule, finding.paths)
-        made = self._made(finding, index, place, category, subject.code)
+        rule = self._rules[finding.rule]
+        place = _place(rule, finding.paths)
+        made = self._made(finding, key[1], place, rule.category, rule.code)
         if old:
             # With this mark the report makes one of a length that it is told twice.
             made._layer_check = old[0]._layer_check
@@ -1358,6 +1432,7 @@ class DecidingRules:
             site_index=index,
             site_gridid=site.gridid if site else None,
             message=named + finding.message,
+            suggested_value=finding.suggestion,
             code=code,
             rule_id=None if finding.rule else ON_VALUES,
             # The field can refuse the same number, which is then told of once.
@@ -1421,14 +1496,14 @@ def _on_block(block: str, findings: list[Finding]) -> Finding:
     return replace(findings[0], paths=(block,), message=needs)
 
 
-def _place(rule: str | None, paths: tuple[str, ...]) -> str:
+def _place(rule: Rule, paths: tuple[str, ...]) -> str:
     """Return the place of a finding of *rule* on the values at *paths*.
 
-    That is the one in :data:`PLACES`, or else the first. It is the list around that
-    one where the finding is on several of its entries: what they amount to is not about
-    one alone. The shares of water that leave a surface count as such a list.
+    That is the one that the rule says (``reported_at``), or else the first. It is the
+    list around that one where the finding is on several of its entries: what they
+    amount to is not about one alone. The shares of water that leave a surface count as such a list.
     """
-    if at := PLACES.get(rule):
+    if at := rule.reported_at:
         words = re.compile(rf"(?<![^.]){re.escape(at)}(?![^.\[])")
         found = next(filter(None, map(words.search, paths)), None)
         if found:

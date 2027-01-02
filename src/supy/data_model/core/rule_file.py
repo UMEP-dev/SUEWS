@@ -6,16 +6,23 @@ A file holds a list of rules, each with these entries and nothing else::
       condition: z0m_in < zdm_in
       message: ...
       gives: doubt
+      code: value.wrong_order
+      category: SITE
       source: ...
       passes:
       - {z0m_in: 1.9, zdm_in: 14.2}
       fails:
       - {z0m_in: 9, zdm_in: 8}
 
-Four more can be added: ``when``, which says where the rule applies, ``judged_where`` for
-a value that the model also reads in runs that do not need it, ``yardstick`` with the
-values that serve only as a comparison, and ``skips`` with examples in which the rule is
-not judged. ``core.rule.Rule`` describes the entries. Whatever else stands in a file is
+``code`` and ``category`` say what kind of fault the report shows. A rule that is written
+in this way is reported, and nothing else has to know of it.
+
+More can be added: ``when``, which says where the rule applies, ``judged_where`` for a
+value that the model also reads in runs that do not need it, ``yardstick`` with the values
+that serve only as a comparison, and ``skips`` with examples in which the rule is not
+judged. Three are about the report: ``suggestion`` says what to do in one sentence,
+``reported_as`` under which id the rule is reported, and ``reported_at`` which value is
+pointed at. ``core.rule.Rule`` describes the entries. Whatever else stands in a file is
 refused, not passed over, and so is what YAML would change or repeat unseen.
 """
 

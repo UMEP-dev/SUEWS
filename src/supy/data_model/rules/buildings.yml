@@ -6,7 +6,13 @@
   message: >-
     There are buildings at this site, but bldgh is {land_cover.bldgs.bldgh} m. Give
     their mean height, or set land_cover.bldgs.sfr to 0 if there are none.
+  suggestion: >-
+    Set bldgs.bldgh to the mean buildings height in metres, or set bldgs.sfr to 0 if
+    there are no buildings.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site has a height. The model works out the mean
     height of buildings and trees from it, weighted by the fractions
@@ -23,7 +29,14 @@
     There are buildings at this site, but faibldg is {land_cover.bldgs.faibldg}. Give
     their frontal area index, set land_cover.bldgs.sfr to 0 if there are none, or use
     frontal_area_index: modelled.
+  suggestion: >-
+    Set bldgs.faibldg to the frontal area index of the buildings, set bldgs.sfr to 0 if
+    there are no buildings, or use frontal_area_index: modelled to let SUEWS estimate
+    it.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site also stands in the wind. With
     frontal_area_index: observed the model takes the value as given
@@ -41,6 +54,9 @@
     reflectivity_wall_external, absorptivity_wall_external or
     transmissivity_wall_external. One that is left out counts with its default.
   gives: cannot run
+  code: building.facet_radiation_sum
+  category: Archetype
+  reported_as: archetype_properties
   source: >-
     No paper. The three are the parts of the light that arrives
   passes:
@@ -64,6 +80,9 @@
     reflectivity_roof_external, absorptivity_roof_external or
     transmissivity_roof_external. One that is left out counts with its default.
   gives: cannot run
+  code: building.facet_radiation_sum
+  category: Archetype
+  reported_as: archetype_properties
   source: >-
     No paper. The three are the parts of the light that arrives
   passes:
@@ -87,7 +106,15 @@
     {building_archetype.outer_capacity_share.wall} and has to lie between 0 and 1.
     Check the values of the wall and of its outer layer, or give the share itself with
     capacitance: provided.
+  suggestion: >-
+    Set model.physics.stebbs.capacitance to provided, and give
+    fraction_heat_capacity_wall_external and fraction_heat_capacity_roof_external, each
+    between 0 and 1. Or review the outer layer of the wall.
   gives: cannot run
+  code: stebbs.capacity_share_out_of_range
+  category: MODEL_OPTIONS
+  reported_as: stebbs_outer_capacity_share
+  reported_at: thickness_wall_outer
   source: >-
     calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
     is 0 or less, or 1 or more
@@ -129,7 +156,15 @@
     {building_archetype.outer_capacity_share.wall} and has to lie between 0 and 1.
     Check the values of the wall and of its outer layer, or give the share itself with
     capacitance: provided.
+  suggestion: >-
+    Set model.physics.stebbs.capacitance to provided, and give
+    fraction_heat_capacity_wall_external and fraction_heat_capacity_roof_external, each
+    between 0 and 1. Or review the outer layer of the wall.
   gives: cannot run
+  code: stebbs.capacity_share_out_of_range
+  category: MODEL_OPTIONS
+  reported_as: stebbs_outer_capacity_share
+  reported_at: thickness_wall_outer
   source: >-
     calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
     is 0 or less, or 1 or more
@@ -171,7 +206,15 @@
     {building_archetype.outer_capacity_share.roof} and has to lie between 0 and 1.
     Check the values of the roof and of its outer layer, or give the share itself with
     capacitance: provided.
+  suggestion: >-
+    Set model.physics.stebbs.capacitance to provided, and give
+    fraction_heat_capacity_wall_external and fraction_heat_capacity_roof_external, each
+    between 0 and 1. Or review the outer layer of the roof.
   gives: cannot run
+  code: stebbs.capacity_share_out_of_range
+  category: MODEL_OPTIONS
+  reported_as: stebbs_outer_capacity_share
+  reported_at: thickness_roof_outer
   source: >-
     calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
     is 0 or less, or 1 or more
@@ -213,7 +256,15 @@
     {building_archetype.outer_capacity_share.roof} and has to lie between 0 and 1.
     Check the values of the roof and of its outer layer, or give the share itself with
     capacitance: provided.
+  suggestion: >-
+    Set model.physics.stebbs.capacitance to provided, and give
+    fraction_heat_capacity_wall_external and fraction_heat_capacity_roof_external, each
+    between 0 and 1. Or review the outer layer of the roof.
   gives: cannot run
+  code: stebbs.capacity_share_out_of_range
+  category: MODEL_OPTIONS
+  reported_as: stebbs_outer_capacity_share
+  reported_at: thickness_roof_outer
   source: >-
     calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
     is 0 or less, or 1 or more
@@ -256,6 +307,9 @@
     {land_cover.bldgs.bldgh} m (bldgh). Both are about the same buildings. Check which
     is right.
   gives: doubt
+  code: building.height_archetype_mismatch
+  category: PHYSICS
+  reported_as: building_tree_heights_agree
   source: >-
     No paper. Different parts of the model work with different ones of the two
     (gh#2931)
@@ -272,6 +326,9 @@
     The number of buildings (n_buildings) is {n_buildings}, but it cannot be negative. Correct
     it.
   gives: cannot run
+  code: value.out_of_range
+  category: SITE
+  reported_as: site_scheme_scalars_present
   source: >-
     No paper. The model works out the wind between the buildings from it (roughness
     sublayer, suews_phys_rslprof.f95)
@@ -286,6 +343,9 @@
     The standard deviation of the building heights (h_std) is {h_std}, but it cannot be negative. Correct
     it.
   gives: cannot run
+  code: value.out_of_range
+  category: SITE
+  reported_as: site_scheme_scalars_present
   source: >-
     No paper. The model works out the wind between the buildings from it (roughness
     sublayer, suews_phys_rslprof.f95)
@@ -306,6 +366,10 @@
     SPARTACUS needs both. The run therefore uses land_cover.bldgs.thermal_layers. Give
     the other one too.
   gives: doubt
+  code: building.envelope_incomplete
+  category: STRUCTURE
+  reported_as: envelope_building_slab
+  reported_at: envelope
   source: >-
     No paper. EHC then works with one set of layers for the whole building, which the
     model makes from the wall and the roof together (gh#3320)
@@ -332,6 +396,10 @@
     specific_heat_capacity there, or area_wall_external or area_footprint, is far too
     large or far too small. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: STRUCTURE
+  reported_as: envelope_building_slab
+  reported_at: envelope
   source: >-
     No paper. EHC without SPARTACUS works with one set of layers for the whole
     building, which the model makes from the wall and the roof together (gh#3320)
@@ -364,6 +432,10 @@
     envelope. Delete thermal_layers from the buildings, or take wall and roof out of
     the envelope to use them.
   gives: doubt
+  code: building.slab_layers_mismatch
+  category: STRUCTURE
+  reported_as: envelope_building_slab
+  reported_at: bldgs.thermal_layers
   source: >-
     No paper. Both describe the same building (gh#3320). One part in a million is
     allowed for rounding
@@ -394,6 +466,9 @@
     envelope. Delete thermal_layers from the walls, or delete the wall from the envelope
     to use them.
   gives: doubt
+  code: building.facet_layers_mismatch
+  category: STRUCTURE
+  reported_as: envelope_facet_layers_agree
   source: >-
     No paper. Both describe the same wall (gh#3319). One part in a million is allowed
     for rounding
@@ -432,6 +507,9 @@
     envelope. Delete thermal_layers from the roofs, or delete the roof from the envelope
     to use them.
   gives: doubt
+  code: building.facet_layers_mismatch
+  category: STRUCTURE
+  reported_as: envelope_facet_layers_agree
   source: >-
     No paper. Both describe the same roof (gh#3319). One part in a million is allowed
     for rounding

@@ -63,6 +63,8 @@ def _bind(
         condition=condition,
         message="Check it.",
         gives="doubt",
+        code="value.out_of_range",
+        category="SITE",
         source="made up",
         passes=[passes or {}],
         fails=[{}],

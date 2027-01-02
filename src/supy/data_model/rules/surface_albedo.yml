@@ -6,7 +6,12 @@
     land_cover.surface.alb_min, the lowest albedo ({land_cover.surface.alb_min}), is
     above the highest, alb_max ({land_cover.surface.alb_max}). Check that the two were
     not swapped.
+  suggestion: >-
+    Set alb_min <= alb_id <= alb_max, all within [0, 1]
   gives: cannot run
+  code: value.wrong_order
+  category: LAND_COVER
+  reported_as: vegetation_albedo_range
   source: >-
     No paper. The model keeps the albedo between the two as the leaves grow and fall
     (update_Veg in suews_phys_dailystate.f95)
@@ -29,7 +34,13 @@
     ({land_cover.surface.start_albedo}), is below the lowest albedo, alb_min
     ({land_cover.surface.alb_min}). Correct one of the two. A new run works the start
     out from the leaf area if alb_id is left out.
+  suggestion: >-
+    Set initial_states.surface.alb_id within [{land_cover.surface.alb_min},
+    {land_cover.surface.alb_max}]
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_albedo_range
   source: No paper. The model keeps the albedo between alb_min and alb_max
   passes:
   - initial_states.dectr.alb_id: 0.12
@@ -49,7 +60,13 @@
     ({land_cover.surface.start_albedo}), is above the highest albedo, alb_max
     ({land_cover.surface.alb_max}). Correct one of the two. A new run works the start
     out from the leaf area if alb_id is left out.
+  suggestion: >-
+    Set initial_states.surface.alb_id within [{land_cover.surface.alb_min},
+    {land_cover.surface.alb_max}]
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_albedo_range
   source: No paper. The model keeps the albedo between alb_min and alb_max
   passes:
   - initial_states.dectr.alb_id: 0.18
@@ -70,6 +87,9 @@
     ({land_cover.surface.alb_min}). The file was made from old tables, so the run goes
     on. Correct one of the two when you can.
   gives: doubt
+  code: initial_state.albedo_relaxed_bound
+  category: LAND_COVER
+  reported_as: vegetation_albedo_range
   source: >-
     No paper. The model keeps the albedo between alb_min and alb_max. The present check
     only warns with strict_initial_state_bounds: false
@@ -93,6 +113,9 @@
     ({land_cover.surface.alb_max}). The file was made from old tables, so the run goes
     on. Correct one of the two when you can.
   gives: doubt
+  code: initial_state.albedo_relaxed_bound
+  category: LAND_COVER
+  reported_as: vegetation_albedo_range
   source: >-
     No paper. The model keeps the albedo between alb_min and alb_max. The present check
     only warns with strict_initial_state_bounds: false
@@ -113,6 +136,10 @@
     ground_albedo_dir_mult_fact. Without ground, the mean albedo of buildings and trees
     counts. Lower ground_albedo_dir_mult_fact, or correct the albedo.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: spartacus_direct_albedo
+  reported_at: ground_albedo_dir_mult_fact
   source: >-
     No paper. The model multiplies the two for direct light (suews_phys_spartacus.f95).
     For grass, the highest albedo is that of the start or the one that it can reach with

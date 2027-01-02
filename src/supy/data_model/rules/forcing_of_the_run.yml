@@ -10,6 +10,9 @@
     row is the end of its interval (see 'Timestamp convention' in the SUEWS
     documentation).
   gives: cannot run
+  code: forcing.invalid
+  category: FORCING
+  reported_as: forcing_data
   source: No paper. required_rows in supy/_run_period.py says which rows a run needs
   passes:
   - {run.time.first: '2012-01-01 00:05:00', run.time.first_needed: '2012-01-01 00:05:00'}
@@ -26,6 +29,9 @@
     is the end of its interval, so a day ends with the row of midnight (see 'Timestamp
     convention' in the SUEWS documentation).
   gives: cannot run
+  code: forcing.invalid
+  category: FORCING
+  reported_as: forcing_data
   source: No paper. required_rows in supy/_run_period.py says which rows a run needs
   passes:
   - {run.time.last: '2013-01-01 00:00:00', run.time.last_needed: '2013-01-01 00:00:00'}
@@ -44,6 +50,9 @@
     {run.observation.where_values}. Fill the gaps in the forcing, begin and end the run
     where there are values, or choose another option.
   gives: cannot run
+  code: forcing.run_period
+  category: FORCING
+  reported_as: run_period
   source: No paper. requirement_rules in supy/data_model/forcing/variables.py
   passes:
   - {net_radiation: observed, run.qn.rows_missing: 0}

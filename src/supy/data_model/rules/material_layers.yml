@@ -26,6 +26,9 @@
     With EHC, a surface can be left without layers: set all its thicknesses (dz) to
     -999.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: thermal_layers_positive
   source: >-
     No paper. The model divides by the thickness and the conductivity, and a layer
     without heat capacity stores no heat (suews_phys_ehc.f95). EHC uses all layers of
@@ -67,6 +70,9 @@
     The lowest value that the run uses of {name} is {value}. Every material layer that
     the storage heat method uses needs a value above 0. Correct each one that has not.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: thermal_layers_positive
   source: >-
     No paper. As for the other surfaces. With SPARTACUS, EHC uses the roofs and walls of
     vertical_layers in place of these layers
@@ -92,6 +98,9 @@
     The first number of {name} is {value}. It is for the outermost material layer of the
     buildings, which needs a value above 0. Correct this number.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: thermal_layers_positive
   source: >-
     No paper. DyOHM uses the outermost layer alone (suews_phys_dyohm.f95)
   passes:
@@ -118,6 +127,9 @@
     material layer needs a value above 0. Correct each one that has not. A roof or wall
     can be left without layers: set all its thicknesses (dz) to -999.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: thermal_layers_positive
   source: >-
     No paper. As for the surfaces. With SPARTACUS, EHC uses the roofs and walls in place
     of the buildings
@@ -159,6 +171,9 @@
     run would never end. Give heat capacities above 0, or set all thicknesses (dz) of
     the water to -999.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: thermal_layers_positive
   source: >-
     No paper. Heat capacities of 0 mean elsewhere that a surface stores no heat. Here the
     water goes to a solver of its own, whose time step is then zero (heatcond1d_CN in

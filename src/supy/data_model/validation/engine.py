@@ -72,7 +72,6 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
-from .deciding_rules import judging_once, judging_what_was_given, rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -118,7 +117,16 @@ from .catalogue.rules_core import (
     invalid_field_result,
     start_failure_message,
 )
-from .deciding_rules import ON_VALUES
+from .deciding_rules import (
+    ON_VALUES,
+    decide_on_forcing,
+    findings_of,
+    judging_once,
+    judging_what_was_given,
+    records_of,
+    rules_alone,
+    rules_decide,
+)
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -144,6 +152,7 @@ if TYPE_CHECKING:
     from ...util.converter.yaml_upgrade import NoReleaseFitsError
     from ..configuration.departures import Departure
     from ..core.config import SUEWSConfig
+    from .deciding_rules import Report
 
 VALID_MODES = frozenset({"public", "dev"})
 VALID_FORCING_OPTIONS = frozenset({"on", "off"})
@@ -783,7 +792,8 @@ def _validate_suews_config_before_dump(
                             message=finding.message,
                             yaml_path=finding.path,
                             site_index=finding.site_index,
-                            category="CONFIG_CONSISTENCY",
+                            category=finding.category or "CONFIG_CONSISTENCY",
+                            suggested_value=finding.fix if finding.category else None,
                             rule_id=finding.rule_id,
                         )
                     )
@@ -1689,14 +1699,16 @@ def _phase_a_forcing_check(
     forcing_snapshot: Any,
     physics_known: bool = True,
     facts_out: list[dict[str, Any]] | None = None,
-) -> tuple[bool, bool, bool, list[str], list[str | Issue]]:
+    alone_out: list[Report] | None = None,
+) -> tuple[bool, bool, bool, list[str | Issue], list[str | Issue]]:
     """Run Phase A's forcing check: ``(ran, deferred, blocked, errors, warnings)``.
 
     It reads the forcing entry from the user's own data, so it runs even when
     a structural check has stopped Phase A early.  When the physics block
     could not be normalised (*physics_known* false), the file itself is still
     checked but the column requirements of the physics options are not.
-    *facts_out* gets the facts about each file, for :func:`_doubt_forcing_again`.
+    *facts_out* gets the facts about each file, for :func:`_doubt_forcing_again`, and
+    *alone_out* what the rules say on each that stand beside no function.
     """
     forcing_ran = forcing == "on" and source_path is not None
     if not forcing_ran:
@@ -1707,6 +1719,7 @@ def _phase_a_forcing_check(
         if isinstance(model, dict):
             physics_config = model.get("physics")
     doubts: list[RuleFinding] = []
+    alone: list[Report] = [] if alone_out is None else alone_out
     forcing_errors, forcing_paths = phase_a.validate_forcing_data(
         str(source_path),
         physics=physics_config,
@@ -1714,10 +1727,11 @@ def _phase_a_forcing_check(
         document=working if physics_known else None,
         doubts_out=doubts,
         facts_out=facts_out,
+        alone_out=alone,
     )
     forcing_deferred = False
     forcing_warnings: list[str | Issue] = [
-        _forcing_doubt(finding, working) for finding in doubts
+        _forcing_issue(finding, working, SEVERITY_WARNING) for finding in doubts
     ]
     if phase_a.forcing_file_is_runtime(working):
         forcing_deferred = True
@@ -1729,13 +1743,51 @@ def _phase_a_forcing_check(
         forcing_ran,
         forcing_deferred,
         forcing_blocked,
-        list(forcing_errors),
+        [*forcing_errors, *_refusals(alone, working)],
         forcing_warnings,
     )
 
 
-def _forcing_doubt(finding: RuleFinding, document: Mapping[str, Any]) -> Issue:
-    """Return the warning for what a rule doubts about a forcing file at a site."""
+def _refusals(alone: Iterable[Report], document: Mapping[str, Any]) -> list[Issue]:
+    """Return why the run cannot go ahead, by the rules on the forcing that stand alone."""
+    return [
+        _forcing_issue(finding, document, SEVERITY_ERROR)
+        for report in alone
+        for finding in findings_of(report.findings, document, "cannot run")
+    ]
+
+
+def _records_alone(
+    records: Iterable[Mapping[str, Any]], alone: Sequence[Report]
+) -> list[dict[str, Any]]:
+    """Return the records of the rules on the forcing file that stand alone.
+
+    *records* are those of the other checks. Where no file could be judged, such a rule
+    waits for the same as ``forcing_data``. One under the id of another check is counted
+    there.
+    """
+    from .forcing_facts import FORCING  # ruff: ignore[import-outside-top-level]
+
+    if not rules_decide():
+        return []
+    others = {record["rule_id"]: record for record in records}
+    checked = others["forcing_data"]
+    unheard = (
+        ("blocked", "upstream_failed")
+        if checked["status"] == "completed"
+        else (checked["status"], checked["reason"])
+    )
+    return [
+        record.to_dict()
+        for record in records_of(rules_alone(FORCING), alone, unheard)
+        if record.rule_id not in others
+    ]
+
+
+def _forcing_issue(
+    finding: RuleFinding, document: Mapping[str, Any], severity: str
+) -> Issue:
+    """Return the issue for what a rule finds in a forcing file, or there at a site."""
     from .rules.site_kernels import (  # ruff: ignore[import-outside-top-level]
         effective_site_gridiv,
     )
@@ -1743,7 +1795,7 @@ def _forcing_doubt(finding: RuleFinding, document: Mapping[str, Any]) -> Issue:
     index = finding.site_index
     return Issue(
         phase="A",
-        severity=SEVERITY_WARNING,
+        severity=severity,
         code=finding.code,
         message=finding.message,
         yaml_path=finding.path,
@@ -1751,8 +1803,9 @@ def _forcing_doubt(finding: RuleFinding, document: Mapping[str, Any]) -> Issue:
         site_gridid=(
             None if index is None else effective_site_gridiv(document["sites"][index])
         ),
-        category="FORCING",
-        verdict="notice",
+        category=finding.category,
+        suggested_value=finding.fix,
+        verdict="needs_input" if severity == SEVERITY_ERROR else "notice",
         rule_id=finding.rule_id,
     )
 
@@ -1766,24 +1819,29 @@ def _doubt_forcing_again(
 
     Phase B judges its own rules again after a correction. Here the time zone of a site
     may have been corrected. *files* has the facts about each file, which stay the same.
+    What the rules that stand alone say is judged again too.
     """
-    from .deciding_rules import (  # ruff: ignore[import-outside-top-level]
-        decide_on_forcing,
-    )
+    from .forcing_facts import FORCING  # ruff: ignore[import-outside-top-level]
 
     doubts: list[RuleFinding] = []
+    alone: list[Report] = []
     for facts in files:
-        decide_on_forcing([], document, facts, doubts_out=doubts)
+        decide_on_forcing([], document, facts, doubts_out=doubts, alone_out=alone)
+    own = {bound.rule.rule_id for bound in rules_alone(FORCING)} - {"forcing_data"}
     # Of files that were read, all warnings are doubts.
     kept = [
         issue
         for issue in phase_a_report.issues
         if (issue.rule_id, issue.severity) != ("forcing_data", SEVERITY_WARNING)
+        and issue.rule_id not in own
     ]
     phase_a_report.issues = [
         *kept,
-        *(_forcing_doubt(finding, document) for finding in doubts),
+        *(i for i in _refusals(alone, document) if i.rule_id in own),
+        *(_forcing_issue(finding, document, SEVERITY_WARNING) for finding in doubts),
     ]
+    others = [r for r in phase_a_report.rule_evaluations if r["rule_id"] not in own]
+    phase_a_report.extra["rule_evaluations"] = [*others, *_records_alone(others, alone)]
     count = sum(i.rule_id == "forcing_data" for i in phase_a_report.issues)
     for record in phase_a_report.rule_evaluations:
         if record["rule_id"] == "forcing_data":
@@ -1798,14 +1856,16 @@ def _early_phase_a_forcing(
     forcing: str,
     forcing_snapshot: Any,
     physics_known: bool = True,
-) -> tuple[list[Issue], dict]:
-    """Run the forcing check for an early Phase A stop: issues and its record."""
+) -> tuple[list[Issue], list[dict]]:
+    """Run the forcing check for an early Phase A stop: issues and its records."""
+    alone: list[Report] = []
     ran, deferred, blocked, errors, warnings = _phase_a_forcing_check(
         working,
         source_path=source_path,
         forcing=forcing,
         forcing_snapshot=forcing_snapshot,
         physics_known=physics_known,
+        alone_out=alone,
     )
     issues = phase_a._issues_from_phase_a_state(
         missing_params=None,
@@ -1827,15 +1887,16 @@ def _early_phase_a_forcing(
         )
         if rec.get("rule_id") == "forcing_data"
     )
-    return issues, record
+    return issues, [record, *_records_alone([record], alone)]
 
 
-def _with_forcing_record(records: list[dict], forcing_record: dict) -> list[dict]:
-    """Replace the ``forcing_data`` record in *records* with *forcing_record*."""
-    return [
-        forcing_record if rec.get("rule_id") == "forcing_data" else rec
-        for rec in records
-    ]
+def _with_forcing_records(
+    records: list[dict], forcing_records: list[dict]
+) -> list[dict]:
+    """Replace the ``forcing_data`` record in *records* with the first of the others."""
+    record, *more = forcing_records
+    kept = [record if rec.get("rule_id") == "forcing_data" else rec for rec in records]
+    return [*kept, *more]
 
 
 def _run_phase_a_in_memory(
@@ -1900,7 +1961,7 @@ def _run_phase_a_in_memory(
         normalised = normalise_config(working, repair=True)
         working = normalised.data
     except ValueError as exc:
-        forcing_issues, forcing_record = _early_phase_a_forcing(
+        forcing_issues, forcing_records = _early_phase_a_forcing(
             working,
             source_path=source_path,
             forcing=forcing,
@@ -1927,14 +1988,14 @@ def _run_phase_a_in_memory(
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
                 extra={
-                    "rule_evaluations": _with_forcing_record(
+                    "rule_evaluations": _with_forcing_records(
                         phase_a._build_phase_a_rule_evaluations(
                             stop_reason="upstream_failed",
                             gridiv_checked=True,
                             gridiv_applies=gridiv_applies,
                             gridiv_issues=gridiv_issues,
                         ),
-                        forcing_record,
+                        forcing_records,
                     )
                 },
             ),
@@ -1973,7 +2034,7 @@ def _run_phase_a_in_memory(
             )
             if rec["rule_id"] == "site_gridiv_unique"
         )
-        forcing_issues, forcing_record = _early_phase_a_forcing(
+        forcing_issues, forcing_records = _early_phase_a_forcing(
             working,
             source_path=source_path,
             forcing=forcing,
@@ -2011,7 +2072,7 @@ def _run_phase_a_in_memory(
                             error=f"{type(exc).__name__}: {exc}",
                         ).to_dict(),
                         gridiv_rec,
-                        forcing_record,
+                        *forcing_records,
                     ]
                 },
             ),
@@ -2023,7 +2084,7 @@ def _run_phase_a_in_memory(
                 working, nlayer, per_site=True
             )
         except (AttributeError, TypeError, ValueError) as exc:
-            forcing_issues, forcing_record = _early_phase_a_forcing(
+            forcing_issues, forcing_records = _early_phase_a_forcing(
                 working,
                 source_path=source_path,
                 forcing=forcing,
@@ -2049,7 +2110,7 @@ def _run_phase_a_in_memory(
                     ],
                     yaml_in=str(source_path) if source_path is not None else None,
                     extra={
-                        "rule_evaluations": _with_forcing_record(
+                        "rule_evaluations": _with_forcing_records(
                             phase_a._build_phase_a_rule_evaluations(
                                 stop_reason="upstream_failed",
                                 vl_checked=True,
@@ -2059,13 +2120,14 @@ def _run_phase_a_in_memory(
                                 gridiv_applies=gridiv_applies,
                                 gridiv_issues=gridiv_issues,
                             ),
-                            forcing_record,
+                            forcing_records,
                         )
                     },
                 ),
             )
 
     forcing_facts: list[dict[str, Any]] = []
+    forcing_alone: list[Report] = []
     forcing_ran, forcing_deferred, forcing_blocked, forcing_errors, forcing_warnings = (
         _phase_a_forcing_check(
             working,
@@ -2073,6 +2135,7 @@ def _run_phase_a_in_memory(
             forcing=forcing,
             forcing_snapshot=forcing_snapshot,
             facts_out=forcing_facts,
+            alone_out=forcing_alone,
         )
     )
 
@@ -2136,6 +2199,7 @@ def _run_phase_a_in_memory(
         gridiv_applies=gridiv_applies,
         gridiv_issues=gridiv_issues,
     )
+    phase_a_evals += _records_alone(phase_a_evals, forcing_alone)
     if findings_out is not None:
         findings_out.update(
             data=working,

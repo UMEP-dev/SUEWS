@@ -4,6 +4,7 @@ import json
 
 import jsonschema
 import pytest
+from quick_yaml import read_yaml
 import yaml
 import tempfile
 from pathlib import Path
@@ -205,7 +206,7 @@ class TestSchemaVersioning:
         """
         sparse_config = write_temp_sparse_schema_file("2026.5.dev5")
         # The schemas of that time describe options by code only.
-        document = yaml.safe_load(sparse_config.read_text(encoding="utf-8"))
+        document = read_yaml(sparse_config.read_text(encoding="utf-8"))
         document["model"]["physics"] = {
             "net_radiation": {"value": 3},
             "storage_heat": {"value": 1},
@@ -551,7 +552,7 @@ class TestSchemaVersionUtility:
 
             # Read back and verify
             with open(yaml_path, "r", encoding="utf-8") as f:
-                updated = yaml.safe_load(f)
+                updated = read_yaml(f)
 
             assert updated["schema_version"] == "1.0"
 
@@ -593,7 +594,7 @@ class TestSchemaVersionUtility:
 
             # Read back and verify
             with open(yaml_path, "r", encoding="utf-8") as f:
-                updated = yaml.safe_load(f)
+                updated = read_yaml(f)
 
             # New field added
             assert updated["schema_version"] == "1.0"
@@ -622,7 +623,7 @@ class TestSampleConfig:
         # Use package resources to load sample_config.yml
         # This works regardless of installation method (editable, wheel, etc.)
         config_content = load_supy_resource("sample_data/sample_config.yml")
-        config = yaml.safe_load(config_content)
+        config = read_yaml(config_content)
 
         # Schema version is optional - if omitted, latest version is assumed
         if "schema_version" in config:
@@ -675,7 +676,7 @@ def test_sample_config_schema_version_matches_current():
     assert SAMPLE_CONFIG.exists(), SAMPLE_CONFIG
 
     # ACT
-    payload = yaml.safe_load(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    payload = read_yaml(SAMPLE_CONFIG.read_text(encoding="utf-8"))
 
     # ASSERT
     assert payload.get("schema_version") == CURRENT_SCHEMA_VERSION, (
@@ -705,7 +706,7 @@ def test_sample_config_includes_complete_reference_metadata_example():
     """`sample_config.yml` should demonstrate refs at several config levels."""
     assert SAMPLE_CONFIG.exists(), SAMPLE_CONFIG
 
-    payload = yaml.safe_load(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    payload = read_yaml(SAMPLE_CONFIG.read_text(encoding="utf-8"))
     complete_ref_paths = {
         path
         for path, ref in _iter_ref_blocks(payload)
@@ -768,7 +769,7 @@ def test_pre_dev9_routes_apply_soil_delta_once(monkeypatch, destination):
 def test_dual_version_file_takes_0_0_to_0_1_route(legacy):
     """Files with the pre-0.1 dual-version fields migrate 0.0 -> 0.1."""
     migrator = SchemaMigrator()
-    released = yaml.safe_load(
+    released = read_yaml(
         (RELEASE_CONFIGS / "2025.11.20.yml").read_text(encoding="utf-8")
     )
     config = {**released, **legacy}
@@ -787,7 +788,7 @@ STEBBS_REF = {"desc": "readable master toggle", "ID": "note-7"}
 
 
 def _june_with_master(value):
-    document = yaml.safe_load(
+    document = read_yaml(
         (RELEASE_CONFIGS / "2026.6.5.yml").read_text(encoding="utf-8")
     )
     physics = document["model"]["physics"]
@@ -813,7 +814,7 @@ def test_readable_stebbs_master_names_convert(tmp_path, name, enabled, wrapped):
     source, target = tmp_path / "source.yml", tmp_path / "target.yml"
     source.write_text(yaml.safe_dump(document), encoding="utf-8")
     upgrade_yaml(source, target)
-    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    upgraded = read_yaml(target.read_text(encoding="utf-8"))
     assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
     assert upgraded["model"]["physics"]["stebbs"]["enabled"] == expected
 
@@ -833,7 +834,7 @@ def test_unknown_stebbs_master_name_is_still_refused(tmp_path):
 
 def test_ambiguity_names_the_convert_command(tmp_path):
     """Both commands advertise and accept a release tag to resolve ambiguity."""
-    document = yaml.safe_load(
+    document = read_yaml(
         (RELEASE_CONFIGS / "2025.10.15.yml").read_text(encoding="utf-8")
     )
     document["schema_version"] = "0.1"
@@ -867,7 +868,7 @@ def test_exported_schema_validates_sample_and_preserves_metadata(
     result = cli_runner.invoke(cli, ["schema", "export", "-o", str(output)])
     assert result.exit_code == 0, result.output
     exported = json.loads(output.read_text(encoding="utf-8"))
-    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    sample = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
 
     jsonschema.validate(sample, exported)
     sample["model"]["control"]["tstep"] = "abc"

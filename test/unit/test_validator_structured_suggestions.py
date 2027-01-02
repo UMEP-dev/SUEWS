@@ -10,7 +10,7 @@ import json
 
 import numpy as np
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.engine import validate_config
@@ -40,7 +40,7 @@ def _config(*edits, stebbs=False, sites=1):
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )
-    config = yaml.safe_load(text)
+    config = read_yaml(text)
     config["model"]["physics"]["stebbs"]["enabled"] = stebbs
     for path, value in edits:
         *parents, key = parse_path_tokens(path)

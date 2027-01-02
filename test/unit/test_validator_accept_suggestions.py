@@ -10,6 +10,7 @@ import re
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.validate_config import cli
@@ -40,7 +41,7 @@ def _config():
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )
-    config = yaml.safe_load(text)
+    config = read_yaml(text)
     config["model"]["physics"]["stebbs"]["enabled"] = False
     return config
 
@@ -73,7 +74,7 @@ def _errors(report):
 def _written(path, **options):
     """Return the report on *path* and the updated YAML it would publish."""
     report = validate(path, ValidationOptions(render_document=True, **options))
-    return report, yaml.safe_load(report._document.text)
+    return report, read_yaml(report._document.text)
 
 
 def _leaves(node, path=""):

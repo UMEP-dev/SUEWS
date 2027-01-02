@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import ModelPhysics
@@ -21,7 +21,7 @@ SAMPLE = Path(__file__).parents[2] / "src/supy/sample_data/sample_config.yml"
 
 @pytest.fixture
 def observed_config():
-    cfg = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
+    cfg = read_yaml(SAMPLE.read_text(encoding="utf-8"))
     cfg["model"]["physics"]["soil_moisture"] = "observed"
     for site in cfg["sites"]:
         props = site["properties"]

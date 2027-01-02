@@ -35,7 +35,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
-import yaml
+from quick_yaml import read_yaml
 
 NON_WATER_SURFACES: tuple[str, ...] = (
     "paved",
@@ -65,7 +65,7 @@ def _sample_config_base() -> dict[str, Any]:
         .joinpath("sample_data", "sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    return yaml.safe_load(text)
+    return read_yaml(text)
 
 
 def _evening_irrigation_profile() -> dict[str, float]:

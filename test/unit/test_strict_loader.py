@@ -19,6 +19,7 @@ import re
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.suews_cli import cli
@@ -39,7 +40,7 @@ SAMPLE_RESOURCE = files("supy") / "sample_data" / "sample_config.yml"
 PROBE_KEY = "zz_probe_unknown_key"
 
 
-_SAMPLE_CACHE = yaml.safe_load(SAMPLE_RESOURCE.read_text(encoding="utf-8"))
+_SAMPLE_CACHE = read_yaml(SAMPLE_RESOURCE.read_text(encoding="utf-8"))
 
 
 def _sample() -> dict:
@@ -183,7 +184,7 @@ def test_old_spelling_in_unlabelled_file_refused_with_convert_hint(tmp_path):
 def test_unlabelled_release_sample_requires_conversion(tmp_path):
     """Loaders refuse old unlabelled forms; the converter infers their source."""
     release = RELEASE_DIR / "2026.4.3.yml"
-    assert "schema_version" not in yaml.safe_load(release.read_text(encoding="utf-8"))
+    assert "schema_version" not in read_yaml(release.read_text(encoding="utf-8"))
 
     with pytest.raises(ValueError, match=r"suews-convert .* -f <release-tag>"):
         SUEWSConfig.from_yaml(str(release))
@@ -209,7 +210,7 @@ def test_labelled_older_file_converted_in_memory_with_notice(
 ):
     """A labelled older file loads as its converted copy does, with one notice."""
     source = RELEASE_DIR / f"{release}.yml"
-    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data = read_yaml(source.read_text(encoding="utf-8"))
     data["schema_version"] = label
     labelled = _write(tmp_path / "labelled.yml", data)
     converted = tmp_path / "converted.yml"
@@ -244,7 +245,7 @@ def test_converted_file_saves_without_bookkeeping(tmp_path):
 
     SUEWSConfig.from_yaml(str(labelled)).to_yaml(str(saved))
 
-    written = yaml.safe_load(saved.read_text(encoding="utf-8"))
+    written = read_yaml(saved.read_text(encoding="utf-8"))
     assert written["schema_version"] == CURRENT_SCHEMA_VERSION
     assert not [key for key in written if str(key).startswith("_")]
     assert SUEWSConfig.from_yaml(str(saved)).schema_version == CURRENT_SCHEMA_VERSION
@@ -264,7 +265,7 @@ def test_spartacus_direct_fraction_kept_through_conversion(tmp_path):
 
 def test_forcing_file_value_form_converted(tmp_path):
     """``forcing_file: {value: ...}`` reaches ``forcing.file`` through the converter."""
-    data = yaml.safe_load((RELEASE_DIR / "2026.4.3.yml").read_text(encoding="utf-8"))
+    data = read_yaml((RELEASE_DIR / "2026.4.3.yml").read_text(encoding="utf-8"))
     control = data["model"]["control"]
     control["forcing_file"] = {"value": "forcing_value_form.txt"}
     source = _write(tmp_path / "source.yml", data)
@@ -280,7 +281,7 @@ def test_forcing_file_value_form_converted(tmp_path):
 def test_dict_with_older_label_is_converted_like_a_file():
     """A dict that names an older schema is converted as its file would be."""
     path = RELEASE_DIR / "2026.6.5.yml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = read_yaml(path.read_text(encoding="utf-8"))
     assert data["schema_version"] == "2026.5"
 
     from_dict = SUEWSConfig.from_dict(data)
@@ -330,7 +331,7 @@ def test_cli_run_refuses_old_spelling_before_running(tmp_path):
 )
 def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
     """``suews convert`` without ``-f`` reads the label as the loader does."""
-    data = yaml.safe_load((RELEASE_DIR / f"{release}.yml").read_text(encoding="utf-8"))
+    data = read_yaml((RELEASE_DIR / f"{release}.yml").read_text(encoding="utf-8"))
     data["schema_version"] = label
     labelled = _write(tmp_path / "labelled.yml", data)
     out = tmp_path / "out.yml"
@@ -345,7 +346,7 @@ def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
         return
 
     assert result.exit_code == 0, result.output
-    written = yaml.safe_load(out.read_text(encoding="utf-8"))
+    written = read_yaml(out.read_text(encoding="utf-8"))
     assert written["schema_version"] == CURRENT_SCHEMA_VERSION
     assert _dump(SUEWSConfig.from_yaml(str(out))) == _dump(
         SUEWSConfig.from_yaml(str(labelled))
@@ -485,7 +486,7 @@ def test_to_yaml_writes_current_label(tmp_path):
     config.to_yaml(str(saved))
 
     assert (
-        yaml.safe_load(saved.read_text(encoding="utf-8"))["schema_version"]
+        read_yaml(saved.read_text(encoding="utf-8"))["schema_version"]
         == CURRENT_SCHEMA_VERSION
     )
 

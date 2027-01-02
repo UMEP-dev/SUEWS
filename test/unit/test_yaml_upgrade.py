@@ -18,6 +18,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.table_converter import convert_table_cmd
@@ -72,7 +73,7 @@ def signed_yaml(tmp_path: Path, sample_yaml_path: Path) -> Path:
 
 @pytest.mark.cfg
 def test_dev9_upgrade_preserves_storage_capacity_inputs(sample_yaml_path, tmp_path):
-    payload = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    payload = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     payload["schema_version"] = "2026.6.dev9"
     surfaces = payload["sites"][0]["properties"]["land_cover"]
     paved = surfaces["paved"]["storage_drain_params"]
@@ -87,7 +88,7 @@ def test_dev9_upgrade_preserves_storage_capacity_inputs(sample_yaml_path, tmp_pa
     upgrade_yaml(source, output)
 
     payload["schema_version"] = CURRENT_SCHEMA_VERSION
-    assert yaml.safe_load(output.read_text(encoding="utf-8")) == payload
+    assert read_yaml(output.read_text(encoding="utf-8")) == payload
 
 
 @pytest.mark.cfg
@@ -95,7 +96,7 @@ def test_dev5_upgrade_keeps_provisional_output_switch_off(
     sample_yaml_path: Path, tmp_path: Path
 ):
     """The dev6 stamp preserves content and leaves provisional groups opt-in."""
-    payload = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    payload = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     payload["schema_version"] = "2026.6.dev5"
     payload["model"]["control"]["output"] = {"format": "txt", "groups": ["BEERS"]}
     source = tmp_path / "dev5.yml"
@@ -104,7 +105,7 @@ def test_dev5_upgrade_keeps_provisional_output_switch_off(
 
     upgrade_yaml(input_path=source, output_path=output)
 
-    migrated = yaml.safe_load(output.read_text(encoding="utf-8"))
+    migrated = read_yaml(output.read_text(encoding="utf-8"))
     assert migrated.pop("schema_version") == CURRENT_SCHEMA_VERSION
     payload.pop("schema_version")
     assert migrated == payload
@@ -118,7 +119,7 @@ def test_dev3_stebbs_controls_upgrade_preserves_content(
     sample_yaml_path: Path, tmp_path: Path, explicit_controls: bool
 ):
     """Upgrade older YAMLs without losing values or requiring new controls."""
-    payload = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    payload = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     payload["schema_version"] = "2026.6.dev3"
     controls = {
         "internal_shading": 2,
@@ -140,7 +141,7 @@ def test_dev3_stebbs_controls_upgrade_preserves_content(
 
     upgrade_yaml(input_path=source, output_path=output)
 
-    migrated = yaml.safe_load(output.read_text(encoding="utf-8"))
+    migrated = read_yaml(output.read_text(encoding="utf-8"))
     assert migrated.pop("schema_version") == CURRENT_SCHEMA_VERSION
     payload.pop("schema_version")
     assert migrated == payload
@@ -175,7 +176,7 @@ class TestYamlUpgradeModule:
         captured = capsys.readouterr().err
         assert f"Detected schema version from file: {CURRENT_SCHEMA_VERSION}" in captured
         assert out.exists()
-        reloaded = yaml.safe_load(out.read_text(encoding="utf-8"))
+        reloaded = read_yaml(out.read_text(encoding="utf-8"))
         assert reloaded["schema_version"] == CURRENT_SCHEMA_VERSION
 
     # The upgrade handler carries pre-rename spellings by design.
@@ -223,7 +224,7 @@ class TestYamlUpgradeModule:
 
         upgrade_yaml(input_path=source, output_path=output)
 
-        migrated = yaml.safe_load(output.read_text(encoding="utf-8"))
+        migrated = read_yaml(output.read_text(encoding="utf-8"))
         migrated_co2 = migrated["sites"][0]["properties"]["anthropogenic_emissions"][
             "co2"
         ]
@@ -265,7 +266,7 @@ class TestYamlUpgradeModule:
         # ACT
         # `2026.4.3` resolves to the current schema via _PACKAGE_TO_SCHEMA;
         # mutate the signature to '9.9' to force disagreement.
-        cfg = yaml.safe_load(signed_yaml.read_text(encoding="utf-8"))
+        cfg = read_yaml(signed_yaml.read_text(encoding="utf-8"))
         cfg["schema_version"] = "9.9"
         signed_yaml.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
@@ -521,7 +522,7 @@ class TestYamlUpgradeModule:
 
         upgrade_yaml(input_path=source, output_path=target)
 
-        reloaded = yaml.safe_load(target.read_text(encoding="utf-8"))
+        reloaded = read_yaml(target.read_text(encoding="utf-8"))
         stebbs = reloaded["model"]["physics"]["stebbs"]
         assert stebbs["enabled"]["value"] is True
         assert "parameters" not in stebbs
@@ -534,7 +535,7 @@ class TestYamlUpgradeModule:
     ):
         """The error when no signature is present must point at the `-f` flag."""
         # ARRANGE
-        cfg = yaml.safe_load(release_yaml.read_text(encoding="utf-8"))
+        cfg = read_yaml(release_yaml.read_text(encoding="utf-8"))
         for key in ("schema_version", "version", "config_version"):
             cfg.pop(key, None)
         cfg["unknown_section"] = True
@@ -553,7 +554,7 @@ class TestYamlUpgradeModule:
     ):
         """An unlabelled release sample selects its unique frozen shape."""
         # ARRANGE: strip any version hints from the fixture
-        cfg = yaml.safe_load(release_yaml.read_text(encoding="utf-8"))
+        cfg = read_yaml(release_yaml.read_text(encoding="utf-8"))
         for key in ("schema_version", "version", "config_version"):
             cfg.pop(key, None)
         release_yaml.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
@@ -561,7 +562,7 @@ class TestYamlUpgradeModule:
 
         # ACT / ASSERT
         upgrade_yaml(input_path=release_yaml, output_path=out)
-        assert yaml.safe_load(out.read_text(encoding="utf-8"))["schema_version"] == CURRENT_SCHEMA_VERSION
+        assert read_yaml(out.read_text(encoding="utf-8"))["schema_version"] == CURRENT_SCHEMA_VERSION
 
 
 @pytest.mark.cfg
@@ -712,7 +713,7 @@ class TestIdentityPathReleaseTags:
         )
 
         # ASSERT
-        payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
+        payload = read_yaml(upgraded.read_text(encoding="utf-8"))
         assert payload["schema_version"] == CURRENT_SCHEMA_VERSION
         SUEWSConfig.from_yaml(str(upgraded))
 
@@ -757,7 +758,7 @@ class TestPre2026_1ReleaseTagMigration:
 
         # ASSERT: stamped version and rename propagated, with the stale
         # source key gone.
-        payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
+        payload = read_yaml(upgraded.read_text(encoding="utf-8"))
         assert payload["schema_version"] == CURRENT_SCHEMA_VERSION
         arch = payload["sites"][0]["properties"]["building_archetype"]
         stebbs = payload["sites"][0]["properties"]["stebbs"]
@@ -834,7 +835,7 @@ class TestPre2026_1ReleaseTagMigration:
         # ASSERT: scalar setpoints preserved, no *Profile synthesised,
         # setpointmethod NOT forced to SCHEDULED (stays at its default of
         # CONSTANT=0 so the user's scalars drive the run).
-        payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
+        payload = read_yaml(upgraded.read_text(encoding="utf-8"))
         arch = payload["sites"][0]["properties"]["building_archetype"]
         assert isinstance(arch.get("setpoint_temperature_heating_air"), dict)
         assert arch["setpoint_temperature_heating_air"].get("value") is not None
@@ -877,7 +878,7 @@ class TestPreSetpointSplitMigration:
         )
 
         # ASSERT: stamped schema version + renamed profile fields present
-        payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
+        payload = read_yaml(upgraded.read_text(encoding="utf-8"))
         assert payload["schema_version"] == CURRENT_SCHEMA_VERSION
         arch = payload["sites"][0]["properties"]["building_archetype"]
         stebbs = payload["sites"][0]["properties"]["stebbs"]
@@ -944,7 +945,7 @@ class TestNoSilentFieldDrops:
             / "release_configs"
             / f"{release_tag}.yml"
         )
-        source = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+        source = read_yaml(fixture.read_text(encoding="utf-8"))
         source_stebbs_keys: set[str] = set()
         for site in source.get("sites", []):
             for section in ("building_archetype", "stebbs"):
@@ -962,7 +963,7 @@ class TestNoSilentFieldDrops:
         captured = capsys.readouterr()
         log = captured.err
 
-        upgraded_payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
+        upgraded_payload = read_yaml(upgraded.read_text(encoding="utf-8"))
         upgraded_keys: set[str] = set()
         for site in upgraded_payload.get("sites", []):
             for section in ("building_archetype", "stebbs"):
@@ -1226,7 +1227,7 @@ def test_dev5_soil_converter_drops_legacy_zero_radiation_fields_once(tmp_path, c
         layer_top=0, layer_depth=0.2,
     )
     assert report["completed"] is True
-    upgraded = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    upgraded = read_yaml(out_yml.read_text(encoding="utf-8"))
     assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
     states = upgraded["sites"][0]["initial_states"]
     assert "qn_surfs" not in states
@@ -1241,7 +1242,7 @@ def test_dev5_soil_converter_drops_legacy_zero_radiation_fields_once(tmp_path, c
         assert notice.count(f"dropped sites[0].initial_states.{veg}.wu") == 1
 
     nonzero_src = tmp_path / "nonzero.yml"
-    raw = yaml.safe_load(legacy_yml.read_text(encoding="utf-8"))
+    raw = read_yaml(legacy_yml.read_text(encoding="utf-8"))
     raw["sites"][0]["initial_states"]["qn_surfs"] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     nonzero_src.write_text(yaml.safe_dump(raw), encoding="utf-8")
     bad_outputs = [tmp_path / name for name in ("bad.yml", "bad.txt", "bad.json")]
@@ -1253,7 +1254,7 @@ def test_dev5_soil_converter_drops_legacy_zero_radiation_fields_once(tmp_path, c
     assert all(not path.exists() for path in bad_outputs)
 
     nonzero_wu_src = tmp_path / "nonzero_wu.yml"
-    raw_wu = yaml.safe_load(legacy_yml.read_text(encoding="utf-8"))
+    raw_wu = read_yaml(legacy_yml.read_text(encoding="utf-8"))
     raw_wu["sites"][0]["initial_states"]["evetr"]["wu"]["wu_total"] = {"value": 2.0}
     nonzero_wu_src.write_text(yaml.safe_dump(raw_wu), encoding="utf-8")
     bad_wu_outputs = [tmp_path / name for name in ("bad_wu.yml", "bad_wu.txt", "bad_wu.json")]
@@ -1643,7 +1644,7 @@ def test_dev8_observed_soil_migration_does_not_leak_dev20_profile_validation():
     from supy.util.converter.yaml_upgrade import SoilMigrationContext  # noqa: PLC0415
 
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        base_cfg = yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+        base_cfg = read_yaml(path_cfg.read_text(encoding="utf-8"))
 
     dev8 = deepcopy(base_cfg)
     dev8["schema_version"] = "2026.6.dev8"
@@ -1711,7 +1712,7 @@ def test_schema_migrate_cli_writes_normalised_output_on_same_version_dev20(
     from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
 
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        base_cfg = yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+        base_cfg = read_yaml(path_cfg.read_text(encoding="utf-8"))
 
     # 1. Same-version dev20 with valid zero-padded and integer 10-minute keys -> writes output.
     non_canonical = deepcopy(base_cfg)
@@ -1754,7 +1755,7 @@ def test_schema_migrate_cli_writes_normalised_output_on_same_version_dev20(
     assert src_path.read_text(encoding="utf-8") == src_text
     out_path = src_path.with_suffix(".migrated.yml")
     assert out_path.exists()
-    out_wd = yaml.safe_load(out_path.read_text(encoding="utf-8"))["sites"][0][
+    out_wd = read_yaml(out_path.read_text(encoding="utf-8"))["sites"][0][
         "properties"
     ]["building_archetype"]["profile_metabolism"]["working_day"]
     assert all(isinstance(k, str) for k in out_wd)
@@ -1812,7 +1813,7 @@ def test_dev20_migration_and_cli_cover_legacy_ten_minute_profile_aliases(
     )
 
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        base_cfg = yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+        base_cfg = read_yaml(path_cfg.read_text(encoding="utf-8"))
 
     migrator = SchemaMigrator()
     runner = CliRunner()
@@ -1857,7 +1858,7 @@ def test_dev20_migration_and_cli_cover_legacy_ten_minute_profile_aliases(
         ["schema", "migrate", "--target-version", "2026.6.dev20", str(valid_cli_path)],
     )
     assert valid_cli_res.exit_code == 0, valid_cli_res.output
-    out_hw = yaml.safe_load(
+    out_hw = read_yaml(
         valid_cli_path.with_suffix(".migrated.yml").read_text(encoding="utf-8")
     )["sites"][0]["properties"]["stebbs"]["hot_water_flow_profile"]["working_day"]
     assert "01" not in out_hw
@@ -1935,7 +1936,7 @@ def test_dev20_to_dev21_land_cover_and_dst_advisories_and_same_version(capsys) -
     from importlib.resources import as_file, files  # ruff: ignore[import-outside-top-level]
 
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        base_cfg = yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+        base_cfg = read_yaml(path_cfg.read_text(encoding="utf-8"))
 
     migrator = SchemaMigrator()
 
@@ -2106,7 +2107,7 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
     )
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
-    standard_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+    standard_cfg = read_yaml(sample_path.read_text(encoding="utf-8"))
     legacy_cfg = deepcopy(standard_cfg)
     legacy_cfg["schema_version"] = "2026.6.dev21"
     legacy_cfg["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
@@ -2171,7 +2172,7 @@ def test_validation_cleans_cross_facet_keys_and_preserves_owning_values(
     from supy.data_model.validation import validate_config
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
-    legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+    legacy_cfg = read_yaml(sample_path.read_text(encoding="utf-8"))
     legacy_cfg["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
         "roof_albedo_dir_mult_fact"
     ] = {"value": 1.25}
@@ -2191,7 +2192,7 @@ def test_validation_cleans_cross_facet_keys_and_preserves_owning_values(
 
     validate_config(str(user_yml), forcing="off", write_outputs=True)
 
-    updated_doc = yaml.safe_load(updated_yml.read_text(encoding="utf-8"))
+    updated_doc = read_yaml(updated_yml.read_text(encoding="utf-8"))
     vlayers = updated_doc["sites"][0]["properties"]["vertical_layers"]
     assert "wall_specular_frac" not in vlayers["roofs"][0]
     assert "roof_albedo_dir_mult_fact" not in vlayers["walls"][1]
@@ -2217,7 +2218,7 @@ def test_historical_observed_soil_preserves_optical_null_while_dev22_rejects(
     from supy.util.converter.yaml_upgrade import SoilMigrationContext, YamlUpgradeError
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
-    dev8 = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+    dev8 = read_yaml(sample_path.read_text(encoding="utf-8"))
     dev8["schema_version"] = "2026.6.dev8"
     dev8["model"]["physics"].pop("soil_moisture", None)
     dev8["model"]["physics"]["soil_moisture_deficit"] = 1
@@ -2277,7 +2278,7 @@ def test_dev22_to_dev23_advisory_preserves_lai_values_and_stays_silent_for_obser
     from supy.data_model.core import SUEWSConfig
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
-    legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+    legacy_cfg = read_yaml(sample_path.read_text(encoding="utf-8"))
     legacy_cfg["schema_version"] = "2026.6.dev22"
     legacy_cfg["sites"][0]["properties"]["land_cover"]["dectr"]["lai"]["lai_power"][
         "growth_gdd"
@@ -2352,7 +2353,7 @@ class TestDaylightControlRenameLogging:
     ):
         from supy.cmd.suews_cli import cli as suews_cli_root
 
-        source = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        source = read_yaml(self._FIXTURE.read_text(encoding="utf-8"))
         assert source["schema_version"] == "2026.5"
         source_values = [
             block["daylight_control"] for block in self._stebbs_blocks(source)
@@ -2368,7 +2369,7 @@ class TestDaylightControlRenameLogging:
 
         assert result.exit_code == 0, result.output
         assert "control_daylight" not in result.stderr
-        migrated = yaml.safe_load(
+        migrated = read_yaml(
             (out_dir / "config.yml").read_text(encoding="utf-8")
         )
         assert [
@@ -2382,7 +2383,7 @@ class TestDaylightControlRenameLogging:
         """``suews convert`` reaches the same handler through ``upgrade_yaml``."""
         from supy.cmd.suews_cli import cli as suews_cli_root
 
-        source = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        source = read_yaml(self._FIXTURE.read_text(encoding="utf-8"))
         source_values = [
             block["daylight_control"] for block in self._stebbs_blocks(source)
         ]
@@ -2396,7 +2397,7 @@ class TestDaylightControlRenameLogging:
 
         assert result.exit_code == 0, result.output
         assert "control_daylight" not in result.stderr
-        converted = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+        converted = read_yaml(out_path.read_text(encoding="utf-8"))
         assert [
             block["daylight_control"] for block in self._stebbs_blocks(converted)
         ] == source_values
@@ -2407,7 +2408,7 @@ class TestDaylightControlRenameLogging:
     def test_dev9_spelling_is_renamed_once_to_daylight_control(
         self, capsys: pytest.CaptureFixture[str]
     ):
-        cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        cfg = read_yaml(self._FIXTURE.read_text(encoding="utf-8"))
         for block in self._stebbs_blocks(cfg):
             block["control_daylight"] = block.pop("daylight_control")
 
@@ -2429,7 +2430,7 @@ class TestDaylightControlRenameLogging:
         """A document spelling one field two ways is refused by the migrator (gh#2690)."""
         from supy.util.converter.yaml_upgrade import YamlSpellingClashError
 
-        cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        cfg = read_yaml(self._FIXTURE.read_text(encoding="utf-8"))
         for block in self._stebbs_blocks(cfg):
             block["daylight_control"] = {"value": 1}
             block["control_daylight"] = {"value": 0}
@@ -2448,7 +2449,7 @@ RELEASE_CONFIGS = REPO_ROOT / "test" / "fixtures" / "release_configs"
 
 def test_label_2025_10_converts_in_memory_to_current():
     """A 2025.10.15 file labelled ``"2025.10"`` converts through ``to_current_schema``."""
-    data = yaml.safe_load(
+    data = read_yaml(
         (RELEASE_CONFIGS / "2025.10.15.yml").read_text(encoding="utf-8")
     )
     data["schema_version"] = "2025.10"
@@ -2461,7 +2462,7 @@ def test_label_2025_10_converts_in_memory_to_current():
 
 def test_unquoted_label_2025_10_is_refused_not_misread():
     """Unquoted YAML reads ``2025.10`` as 2025.1, which names no schema: refused."""
-    data = yaml.safe_load("schema_version: 2025.10\nsites: []\n")
+    data = read_yaml("schema_version: 2025.10\nsites: []\n")
     assert data["schema_version"] == 2025.1
 
     with pytest.raises(YamlUpgradeError, match="no SUEWS release used that schema"):
@@ -2473,7 +2474,7 @@ def test_label_0_1_agrees_with_either_release_that_wrote_it(
     release_tag, tmp_path, capsys
 ):
     """``--from`` naming either release that wrote ``0.1`` raises no disagreement warning."""
-    data = yaml.safe_load(
+    data = read_yaml(
         (RELEASE_CONFIGS / f"{release_tag}.yml").read_text(encoding="utf-8")
     )
     data["schema_version"] = "0.1"
@@ -2494,13 +2495,13 @@ def test_label_0_1_agrees_with_either_release_that_wrote_it(
     ],
 )
 def test_legacy_metadata_consumed_before_strict_reload(sample_yaml_path, tmp_path, metadata):
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     document.pop("schema_version")
     document.update(metadata)
     source, target = tmp_path / "old.yml", tmp_path / "new.yml"
     source.write_text(yaml.safe_dump(document), encoding="utf-8")
     upgrade_yaml(source, target)
-    result = yaml.safe_load(target.read_text(encoding="utf-8"))
+    result = read_yaml(target.read_text(encoding="utf-8"))
     assert metadata.keys().isdisjoint(result)
     assert SchemaMigrator().migrate(document) == result
     assert SUEWSConfig.from_dict(result).schema_version == CURRENT_SCHEMA_VERSION
@@ -2511,13 +2512,13 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     sample_yaml_path, tmp_path
 ):
     """dev28 -> dev29 migration advances complete configs and rejects omitted coordinates."""
-    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    complete = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     complete["schema_version"] = "2026.6.dev28"
     src_ok, dst_ok = tmp_path / "dev28_ok.yml", tmp_path / "dev29_ok.yml"
     src_ok.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
 
     upgrade_yaml(src_ok, dst_ok)
-    upgraded = yaml.safe_load(dst_ok.read_text(encoding="utf-8"))
+    upgraded = read_yaml(dst_ok.read_text(encoding="utf-8"))
     assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
     before_props = complete["sites"][0]["properties"]
     after_props = upgraded["sites"][0]["properties"]
@@ -2536,7 +2537,7 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
         assert after_props[scalar] == before_props[scalar]
     assert SUEWSConfig.from_yaml(str(dst_ok)).schema_version == CURRENT_SCHEMA_VERSION
 
-    missing_lng = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    missing_lng = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     missing_lng["schema_version"] = "2026.6.dev28"
     missing_lng["sites"][0]["properties"].pop("lng")
     src_bad, dst_bad = tmp_path / "dev28_bad.yml", tmp_path / "dev29_bad.yml"
@@ -2562,7 +2563,7 @@ def test_dev34_upgrade_fills_in_no_value_of_a_land_cover(
     sample_yaml_path, tmp_path, missing
 ):
     """A complete file changes in its label only; one that used a default stops."""
-    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    complete = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     land_cover = complete["sites"][0]["properties"]["land_cover"]
     land_cover["water"]["sfr"] = 0.01
     land_cover["paved"]["sfr"] = land_cover["paved"]["sfr"]["value"] - 0.01
@@ -2570,7 +2571,7 @@ def test_dev34_upgrade_fills_in_no_value_of_a_land_cover(
     source, target = tmp_path / "old.yml", tmp_path / "new.yml"
     source.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
     upgrade_yaml(source, target)
-    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    upgraded = read_yaml(target.read_text(encoding="utf-8"))
     assert upgraded == {**complete, "schema_version": CURRENT_SCHEMA_VERSION}
 
     surface, field = missing
@@ -2587,7 +2588,7 @@ def test_only_a_file_older_than_the_leaf_thresholds_is_given_none(
     sample_yaml_path, tmp_path, version, written
 ):
     """They came with dev23: before, no file could say that it has no threshold."""
-    old = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    old = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     old["schema_version"] = f"2026.6.{version}"
     lai = old["sites"][0]["properties"]["land_cover"]["grass"]["lai"]
     del lai["gdd_base"], lai["sdd_base"]
@@ -2598,7 +2599,7 @@ def test_only_a_file_older_than_the_leaf_thresholds_is_given_none(
             upgrade_yaml(source, target)
         return
     upgrade_yaml(source, target)
-    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    upgraded = read_yaml(target.read_text(encoding="utf-8"))
     lai = upgraded["sites"][0]["properties"]["land_cover"]["grass"]["lai"]
     assert lai["gdd_base"] == lai["sdd_base"] == written
 
@@ -2609,7 +2610,7 @@ def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
     sample_yaml_path, tmp_path, alias, wrapped
 ):
     """The saved file keeps the wrapper, reference and all unrelated content."""
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     document["schema_version"] = "2026.6.dev30"
     ref = {"desc": "Original method name", "ID": alias.strip()}
     document["model"]["physics"]["roughness_sublayer"] = (
@@ -2625,9 +2626,9 @@ def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
     expected["model"]["physics"]["roughness_sublayer"] = (
         {"value": "HF08", "ref": ref} if wrapped else "HF08"
     )
-    assert yaml.safe_load(target.read_text(encoding="utf-8")) == expected
+    assert read_yaml(target.read_text(encoding="utf-8")) == expected
     assert to_current_schema(document).document == expected
-    assert yaml.safe_load(source.read_text(encoding="utf-8")) == document
+    assert read_yaml(source.read_text(encoding="utf-8")) == document
 
 
 @pytest.mark.parametrize("value", [0, 1, 2, "HF08", "most", "variable"])
@@ -2651,7 +2652,7 @@ def test_dev31_preserves_other_roughness_sublayer_values(value, wrapped):
 
 def test_dev31_upgrade_from_legacy_version_metadata(sample_yaml_path):
     """The pre-release metadata route also crosses the name change."""
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     del document["schema_version"]
     document["config_version"] = "v1.0"
     document["model"]["physics"]["roughness_sublayer"] = "rst"
@@ -2666,7 +2667,7 @@ def test_dev31_upgrade_from_legacy_version_metadata(sample_yaml_path):
 def test_dev31_upgrade_from_released_yaml_preserves_dev30_target(tmp_path):
     """The released 2026.5 input forms still identify the old selector."""
     release = RELEASE_FIXTURE.with_name("2026.6.5.yml")
-    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    document = read_yaml(release.read_text(encoding="utf-8"))
     old = {"value": " t19 ", "ref": {"desc": "Original selection"}}
     document["model"]["physics"]["roughness_sublayer"] = deepcopy(old)
     source, target = tmp_path / "release.yml", tmp_path / "current.yml"
@@ -2676,7 +2677,7 @@ def test_dev31_upgrade_from_released_yaml_preserves_dev30_target(tmp_path):
         historical = SchemaMigrator().migrate(document, to_version="2026.6.dev30")
     assert historical["model"]["physics"]["roughness_sublayer"] == old
     upgrade_yaml(source, target)
-    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    upgraded = read_yaml(target.read_text(encoding="utf-8"))
     assert upgraded == SchemaMigrator().migrate(historical)
     assert upgraded["model"]["physics"]["roughness_sublayer"] == {
         **old,
@@ -2688,7 +2689,7 @@ def test_dev31_observed_soil_upgrade_renames_roughness_sublayer_once(tmp_path, c
     """Intermediate validation must see HF08 before the real dev31 step."""
     fixtures = REPO_ROOT / "test" / "fixtures" / "soil_observation"
     legacy = fixtures / "legacy_method1.yml"
-    document = yaml.safe_load(legacy.read_text(encoding="utf-8"))
+    document = read_yaml(legacy.read_text(encoding="utf-8"))
     physics = document["model"]["physics"]
     del physics["roughness_sublayer"]
     physics["rslmethod"] = "RST"
@@ -2705,7 +2706,7 @@ def test_dev31_observed_soil_upgrade_renames_roughness_sublayer_once(tmp_path, c
         layer_depth=0.2,
     )
 
-    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    physics = read_yaml(target.read_text(encoding="utf-8"))["model"]["physics"]
     assert physics["roughness_sublayer"] == "HF08"
     assert "rslmethod" not in physics
     assert capsys.readouterr().err.count("HF08") == 1
@@ -2716,7 +2717,7 @@ def test_current_upgrade_refuses_retired_roughness_sublayer_names(
     sample_yaml_path, tmp_path, entry
 ):
     """A current label must never opt into the legacy rewrite."""
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     document["model"]["physics"]["roughness_sublayer"] = entry
     source, target = tmp_path / "current.yml", tmp_path / "copy.yml"
     source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
@@ -2736,7 +2737,7 @@ _SITE_AIR_TEMPERATURES = (
 
 def _dev31_document(sample_yaml_path, **stebbs):
     """Return the sample as dev31 wrote it, with *stebbs* set in that block."""
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     document["schema_version"] = "2026.6.dev31"
     properties = document["sites"][0]["properties"]
     for name in _SITE_AIR_TEMPERATURES:
@@ -2845,7 +2846,7 @@ def test_dev32_drops_only_an_equal_deep_soil_temperature(sample_yaml_path):
 def test_dev32_upgrade_from_released_yaml_preserves_dev31_target():
     """A released file crosses the move; the dev31 target keeps the old place."""
     release = RELEASE_FIXTURE.with_name("2026.6.5.yml")
-    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    document = read_yaml(release.read_text(encoding="utf-8"))
     stebbs = document["sites"][0]["properties"]["stebbs"]
     for name, value in zip(_SITE_AIR_TEMPERATURES, (16.3, 7.4), strict=True):
         assert name in stebbs
@@ -2917,7 +2918,7 @@ def test_every_older_label_gets_the_earlier_checks(
     The route of each label is run directly, because a release label such as
     ``2026.5`` is first matched by content, which the current sample does not fit.
     """
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     fault(document["sites"][0]["properties"])
 
     skipped = []
@@ -2936,7 +2937,7 @@ def test_every_older_label_gets_the_earlier_checks(
 
 def test_dev24_file_is_refused_like_its_neighbours(sample_yaml_path, tmp_path):
     """Loading and ``upgrade_yaml()`` refuse the same fault under each label (gh#3055)."""
-    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     _null_wall_specular(document["sites"][0]["properties"])
     source = tmp_path / "source.yml"
     for label in ("2026.6.dev23", "2026.6.dev24", "2026.6.dev25"):
@@ -2952,7 +2953,7 @@ def test_converter_judges_nothing_from_an_area_that_is_not_given(capsys) -> None
     """The missing fraction is for the validator to ask for, not one to assume."""
     # ARRANGE
     sample = files("supy") / "sample_data" / "sample_config.yml"
-    cfg = yaml.safe_load(sample.read_text(encoding="utf-8"))
+    cfg = read_yaml(sample.read_text(encoding="utf-8"))
     cfg["schema_version"] = "2026.6.dev34"
     grass = cfg["sites"][0]["properties"]["land_cover"]["grass"]
     del grass["sfr"]

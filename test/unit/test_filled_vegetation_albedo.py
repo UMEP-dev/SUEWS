@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy import SUEWSSimulation, validate_config
 from supy._run_rust import _grid_config_jsons  # noqa: PLC2701
@@ -33,7 +33,7 @@ pytestmark = [
     pytest.mark.contract("C-EMIT"),
 ]
 
-SAMPLE = yaml.safe_load(
+SAMPLE = read_yaml(
     files("supy")
     .joinpath("sample_data", "sample_config.yml")
     .read_text(encoding="utf-8")
@@ -125,7 +125,7 @@ def _sent_albedo(config, surface="dectr"):
 
 def _saved_albedo(config, path: Path, surface="dectr"):
     config.to_yaml(str(path))
-    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    saved = read_yaml(path.read_text(encoding="utf-8"))
     return _value(saved["sites"][0]["initial_states"][surface]["alb_id"])
 
 

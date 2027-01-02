@@ -20,15 +20,16 @@ import math
 
 from pydantic import BaseModel, ConfigDict, Field
 import pytest
+from quick_yaml import read_yaml
 
 from supy._env import trv_supy_module
-from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import StorageHeatMethod
 from supy.data_model.core.physics_families import (
     canonical_physics_name,
     flatten_physics_in_config,
 )
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.read_when import (
     NON_WATER_SURFACES,
     always,
@@ -46,7 +47,6 @@ from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
 )
-from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -64,7 +64,7 @@ _HALF_ULP_AT_RSL_BOUND = 2.0**-57
 
 def _baseline() -> dict:
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
-    mapping = safe_load_yaml(sample.read_text(encoding="utf-8"))
+    mapping = read_yaml(sample.read_text(encoding="utf-8"))
     flatten_physics_in_config(mapping)
     for site in mapping["sites"]:
         properties = site["properties"]
@@ -1021,7 +1021,7 @@ def test_a_malformed_sum_is_refused_naming_the_field(operand):
 def test_a_mapping_is_read_in_the_shape_the_model_is_built_from():
     """Flattened physics answers as the model does; a condition on a nested switch gives no answer."""
     flat = _baseline()  # the sample with its physics block flattened
-    nested = safe_load_yaml(
+    nested = read_yaml(
         (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
             encoding="utf-8"
         )

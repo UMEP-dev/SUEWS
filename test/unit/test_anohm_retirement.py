@@ -12,16 +12,16 @@ load without them, with a warning.
 
 from __future__ import annotations
 
-import logging
-import re
 from copy import deepcopy
 from importlib.resources import files
+import logging
 from pathlib import Path
+import re
 
 import pandas as pd
-import pytest
-import yaml
 from pydantic import ValidationError
+import pytest
+from quick_yaml import read_yaml
 
 from supy import validate_config
 from supy._load import load_SUEWS_table
@@ -52,7 +52,7 @@ def _load_sample_raw() -> dict:
         .joinpath("sample_data", "sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    return yaml.safe_load(text)
+    return read_yaml(text)
 
 
 def _with_anohm_fields(schema_version: str) -> dict:
@@ -219,7 +219,7 @@ def test_c6_release_2026_6_5_file_loses_its_anohm_fields(capsys) -> None:
         / "release_configs"
         / "2026.6.5.yml"
     )
-    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg = read_yaml(path.read_text(encoding="utf-8"))
     capsys.readouterr()
 
     migrated = SchemaMigrator().migrate(cfg, to_version=CURRENT_SCHEMA_VERSION)

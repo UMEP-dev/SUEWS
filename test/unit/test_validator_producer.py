@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 import supy
@@ -44,7 +45,7 @@ _OLDER = Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.
 
 def _stebbs_on(path: Path, text: str = _SAMPLE) -> Path:
     """*text* with STEBBS on, which public mode refuses as a policy error."""
-    doc = yaml.safe_load(text)
+    doc = read_yaml(text)
     doc["model"]["physics"]["stebbs"]["enabled"] = True
     return _write(path, yaml.safe_dump(doc, sort_keys=False))
 
@@ -78,7 +79,7 @@ def test_an_unsupported_source_raises():
         validate(42)
 
 
-@pytest.mark.parametrize("source", [{}, yaml.safe_load(_SAMPLE)])
+@pytest.mark.parametrize("source", [{}, read_yaml(_SAMPLE)])
 def test_rendering_needs_a_file_path(source):
     with pytest.raises(ValueError, match="render_document=True requires"):
         validate(source, _RENDER)
@@ -544,7 +545,7 @@ def test_example_a_path_with_a_fault(tmp_path, monkeypatch):
 
 def test_example_a_mapping_through_validate_writes_nothing(tmp_path, monkeypatch):
     _break_science_checks(monkeypatch)
-    _assert_could_not_finish(validate(yaml.safe_load(_SAMPLE)))
+    _assert_could_not_finish(validate(read_yaml(_SAMPLE)))
     assert os.listdir(tmp_path) == []
 
 
@@ -555,7 +556,7 @@ def test_example_a_loaded_configuration_with_a_fault(tmp_path, monkeypatch):
 
 
 def test_example_a_fault_beside_an_ordinary_error_is_incomplete(monkeypatch):
-    doc = yaml.safe_load(_SAMPLE)
+    doc = read_yaml(_SAMPLE)
     doc["model"]["control"]["tstep"] = "bad"
     assert supy.validate_config(doc).verdict == "cannot_run"
     _break_science_checks(monkeypatch)
@@ -596,7 +597,7 @@ def test_example_out_of_memory_is_reported(tmp_path, monkeypatch):
 def test_example_a_readiness_check_raises_as_before(monkeypatch):
     _break_science_checks(monkeypatch)
     with pytest.raises(RuntimeError, match="injected"):
-        assess_simulation_readiness(yaml.safe_load(_SAMPLE))
+        assess_simulation_readiness(read_yaml(_SAMPLE))
 
 
 def test_example_a_write_failure_from_python_raises(tmp_path, monkeypatch):
@@ -623,7 +624,7 @@ def test_example_a_handled_exception_is_the_check_s_own_finding(monkeypatch):
         raise ValueError("init boom")
 
     monkeypatch.setattr(science, "resolve_simulation_parameters", fail)
-    report = supy.validate_config(yaml.safe_load(_SAMPLE), mode="dev", science_fixes="off")
+    report = supy.validate_config(read_yaml(_SAMPLE), mode="dev", science_fixes="off")
     assert "validator.init_failed" in [i.code for i in report.errors]
     assert not [i for i in report.issues if i.rule_id == "pipeline_exception"]
 
@@ -632,7 +633,7 @@ def test_example_a_handled_exception_is_the_check_s_own_finding(monkeypatch):
 
 
 def test_question_an_internal_error_keeps_no_earlier_findings(monkeypatch):
-    doc = yaml.safe_load(_SAMPLE)
+    doc = read_yaml(_SAMPLE)
     doc["model"]["control"]["tstep"] = "bad"
     _break_science_checks(monkeypatch)
     assert len(supy.validate_config(doc).issues) == 1

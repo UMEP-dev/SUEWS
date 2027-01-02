@@ -16,6 +16,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd import validate_config
@@ -54,7 +55,7 @@ _SMALL_SCHEMA = {
 
 
 def _edited(text: str, edit) -> str:
-    doc = yaml.safe_load(text)
+    doc = read_yaml(text)
     edit(doc)
     return yaml.safe_dump(doc, sort_keys=False)
 

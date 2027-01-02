@@ -27,12 +27,6 @@ DECLARED = {
 }
 
 
-@pytest.fixture(scope="module")
-def observed():
-    """Run the checks once and share what they read."""
-    return observe(configurations())
-
-
 def test_whole_file_checks_are_the_only_ones_that_name_no_field():
     assert {
         check
@@ -49,29 +43,30 @@ def test_declared_paths_are_schema_fields(check):
     assert not (DECLARED[check] | judged) - schema_fields() - schema_blocks()
 
 
-def test_every_check_with_a_declaration_runs(observed):
-    """The comparison below says nothing about a check that never ran."""
-    assert set(DECLARED) == observed.ran - WHOLE_FILE_CHECKS
-
-
-@pytest.mark.parametrize("check", sorted(DECLARED))
-def test_fields_read_are_declared(observed, check):
-    undeclared = observed.fields[check] - DECLARED[check]
-    assert not undeclared, f"{check} reads undeclared fields: {sorted(undeclared)}"
-
-
-@pytest.mark.parametrize("check", sorted(DECLARED))
-def test_blocks_are_declared_only_where_the_block_itself_is_asked_for(observed, check):
-    """A block name must not stand in for the fields read inside it."""
-    declared = DECLARED[check]
-    asked = observed.blocks[check]
-    assert not (declared & schema_blocks()) - asked
-    uncovered = {
-        block
-        for block in asked
-        if not any(path == block or path.startswith(f"{block}.") for path in declared)
-    }
-    assert not uncovered, f"{check} asks for undeclared blocks: {sorted(uncovered)}"
+def test_each_check_declares_what_it_reads():
+    """One test for all checks, as running them takes long; it names each fault."""
+    observed = observe(configurations())
+    ran = observed.ran - WHOLE_FILE_CHECKS
+    faults = [f"{check} never ran" for check in sorted(DECLARED.keys() - ran)]
+    faults += [f"{check} declares nothing" for check in sorted(ran - DECLARED.keys())]
+    for check in sorted(DECLARED.keys() & ran):
+        declared = DECLARED[check]
+        asked = observed.blocks[check]
+        uncovered = {
+            block
+            for block in asked
+            if not any(p == block or p.startswith(f"{block}.") for p in declared)
+        }
+        # A block name must not stand in for the fields read inside it.
+        not_asked = (declared & schema_blocks()) - asked
+        for fault, paths in (
+            ("reads undeclared fields", observed.fields[check] - declared),
+            ("asks for undeclared blocks", uncovered),
+            ("declares blocks it does not ask for as a whole", not_asked),
+        ):
+            if paths:
+                faults.append(f"{check} {fault}: {sorted(paths)}")
+    assert not faults, "\n".join(faults)
 
 
 def test_a_check_is_held_back_only_by_fields_it_reads():

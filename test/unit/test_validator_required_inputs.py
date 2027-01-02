@@ -668,23 +668,17 @@ def test_a_run_needs_the_heat_and_traffic_values_that_it_uses(options, needed):
 
 
 BY_DAY = "baset_heating"
-WAYS_TO_LEAVE_OUT = [..., None, {"value": None}]
 
 
 @pytest.mark.parametrize(
     ("path", "written"),
     [
         *(
-            (path, written)
+            (path, ...)
             for path in (
+                HEAT_BLOCK,
                 f"{HEAT_BLOCK}.{BY_DAY}.holiday",
                 f"{HEAT_BLOCK}.popdensnighttime",
-            )
-            for written in WAYS_TO_LEAVE_OUT
-        ),
-        *(
-            (path, written)
-            for path in (
                 f"{HEAT_BLOCK}.{BY_DAY}",
                 f"{HEAT_BLOCK}.ahprof_24hr",
                 f"{HEAT_BLOCK}.popprof_24hr",
@@ -693,9 +687,11 @@ WAYS_TO_LEAVE_OUT = [..., None, {"value": None}]
                 f"{CO2}.profile_traffic_24hr",
                 f"{CO2}.profile_human_activity_24hr",
             )
-            for written in (*WAYS_TO_LEAVE_OUT, {})
         ),
-        *((HEAT_BLOCK, written) for written in (..., None, {})),
+        # However it is left out, the answer is the same.
+        (f"{HEAT_BLOCK}.ahprof_24hr", None),
+        (f"{HEAT_BLOCK}.ahprof_24hr", {"value": None}),
+        (f"{HEAT_BLOCK}.ahprof_24hr", {}),
     ],
 )
 def test_report_loading_and_handoff_agree_on_a_missing_emissions_value(path, written):

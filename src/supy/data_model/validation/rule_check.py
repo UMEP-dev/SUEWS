@@ -18,7 +18,7 @@ Public validation calls this module only with ``SUEWS_VALIDATOR=graph``
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 import re
 from typing import TYPE_CHECKING, Any, Literal
@@ -76,7 +76,8 @@ class Finding:
 
     ``paths`` holds the places in the file to look at. ``rule`` is the name of the
     rule that is not met, or None where a value itself is missing or cannot be used.
-    ``missing`` tells the first of these two from the second.
+    ``missing`` tells the first of these two from the second. ``suggestion`` is what a
+    rule suggests, or None.
     """
 
     gives: Literal["cannot run", "doubt"]
@@ -84,6 +85,7 @@ class Finding:
     message: str
     rule: str | None = None
     missing: bool = False
+    suggestion: str | None = None
 
 
 @dataclass(frozen=True)
@@ -433,6 +435,8 @@ def _judge(
         for name, a in here(bound.shows).items()
         for fact in (values.outcome(a),)
     }
+    suggested = {n: values.outcome(a) for n, a in here(bound.suggests).items()}
+    known |= {n: one.value for n, one in suggested.items() if one.state == "value"}
     open_: list[str] = []
     for part in rule.applies:
         if waits := [a for name in part.names for a in found[name].blocked_by]:
@@ -458,6 +462,9 @@ def _judge(
     failed = [case for case in cases if not rule.requires.holds(case)]
     is_profile = any(_steps(values, address) for address in places.values())
     together = [failed] if is_profile and failed else [[case] for case in failed]
+    if any(one.state != "value" for one in suggested.values()):
+        # A suggestion that lacks a value is left out.
+        bound = replace(bound, rule=replace(rule, suggestion=None))
     for some in together:
         if found := _failure(values, bound, places | asked, some):
             yield found
@@ -534,11 +541,14 @@ def _failure(
         # A file has no ``lowest.dz``, which is the lowest of ``dz``.
         entry["called"] = subject.replace(f"{result.partition('.')[0]}.", "", 1)
     for name in bound.applies:
-        if f"{{{name}}}" in bound.rule.message:
+        if bound.rule.says(name):
             entry |= _as_options(values, name, places[name])
     # Each number that is told twice is told in the same way.
     read, about_the_state = _read_from_the_state(values, paths)
-    message = bound.rule.tell({**cases[0], **entry}, in_full=read)
+    told = {**cases[0], **entry}
+    message = bound.rule.tell(told, in_full=read)
+    # A suggestion for the value itself is of no use where a saved state holds it.
+    is_saved = values.is_saved(next(iter(paths), ""))
     if (total := sum(count.values())) > 1:
         days = " and ".join(f"{n} of {day}" for day, n in count.items())
         message = f"{message} In all, this is so for {total} steps: {days}."
@@ -547,6 +557,7 @@ def _failure(
         _to_change(values, paths),
         about_the_state + message,
         bound.rule.name,
+        suggestion=None if is_saved else bound.rule.suggest(told, in_full=read),
     )
 
 

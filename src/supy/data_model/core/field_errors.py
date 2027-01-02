@@ -107,7 +107,8 @@ class RuleFinding:
 
     ``rule_id`` names the rule that found the problem; ``code`` names the
     problem itself (a lowercase ``domain.problem`` code, gh#2870), matching the
-    catalogue route's problem vocabulary where shared.
+    catalogue route's problem vocabulary where shared. ``fix`` is what to do
+    about it, and ``category`` the part of the report, where the rule says so.
     """
 
     rule_id: str
@@ -115,7 +116,8 @@ class RuleFinding:
     code: str
     path: str | None = None
     site_index: int | None = None
-    fix: str | None = None
+    fix: Any = None
+    category: str | None = None
 
 
 class StructuredRuleError(ValueError):

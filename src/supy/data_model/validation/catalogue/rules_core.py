@@ -61,7 +61,7 @@ from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import is_saved_number, name_saved_values, with_saved_states
-from ..deciding_rules import REPLACED, judge_rules, judged_once, rules_decide
+from ..deciding_rules import REPLACED, joined, judge_rules, judged_once, rules_decide
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -3121,6 +3121,9 @@ class RulesRegistry:
 
         # Asked for a few functions, the registry answers for these alone.
         if deciding is not None and self.rule_ids is None:
+            found, how_judged = deciding.alone()
+            validation_results.extend(found)
+            evaluation_records = joined(evaluation_records, how_judged)
             validation_results.extend(deciding.on_values(validation_results))
 
         for rid, graph_exc in unresolved_rule_errors:

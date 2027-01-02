@@ -40,9 +40,17 @@ from .catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
-from .deciding_rules import decide_on_forcing, rules_decide
+from .deciding_rules import (
+    decide_on_forcing,
+    findings_of,
+    joined,
+    records_of,
+    rules_alone,
+    rules_decide,
+)
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
+    SEVERITY_WARNING,
     Issue,
     PhaseReport,
     ValidationReport,
@@ -57,6 +65,7 @@ if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
     from ..core.config import SUEWSConfig
     from ..core.site import Site
+    from .deciding_rules import Report
 
 RUN_READY_RULE_IDS: tuple[str, ...] = (
     "forcing_data",
@@ -523,13 +532,15 @@ def _validate_forcing_frame_against_physics(
     physics_dict: Mapping[str, Any] | None,
     document: Mapping[str, Any] | None = None,
     times: tuple[RunPeriod, pd.DatetimeIndex, int] | None = None,
+    alone_out: list[Report] | None = None,
 ) -> list[str]:
     """Run the runtime physics-aware forcing checks shared with ``SUEWSSimulation.run``.
 
     With a *document* and ``SUEWS_VALIDATOR=graph``, the rules kept as data say what its
     options need of the rows. They then get every fact about the run, for which *times*
     has what ``run_times`` takes. So each rule on the run is judged here, also one that
-    the check of the period alone has too few facts for.
+    the check of the period alone has too few facts for. What the rules say that stand
+    beside no function is added to *alone_out*.
     """
     from ..._check import check_forcing  # noqa: PLC0415
     from ..core.forcing_validation import (  # noqa: PLC0415
@@ -547,7 +558,7 @@ def _validate_forcing_frame_against_physics(
         said = list_unmet_requirements(forcing_frame, physics_obj)
         try:
             facts = run_facts(forcing_frame) | run_times(*times)
-            found, left = decide_on_forcing(said, document, facts)
+            found, left = decide_on_forcing(said, document, facts, alone_out=alone_out)
         except Exception as exc:  # What the function says counts all the same.
             found, left = [f"The rules failed: {exc}"], said
         if found or left:
@@ -637,15 +648,71 @@ def _forcing_failure(
     )
 
 
+def _with_run_rules(
+    issues: list[Issue],
+    records: list[RuleEvaluationRecord],
+    phases: Sequence[PhaseReport],
+    document: Any,
+    alone: Sequence[Report],
+    unheard: tuple[str, str] = ("blocked", "upstream_failed"),
+) -> list[RuleEvaluationRecord]:
+    """Add what the rules on the run say that stand alone; return the records with theirs.
+
+    *alone* has their reports. Without one, *unheard* says why they were not asked. A rule
+    under the id of a check in an earlier phase is counted there, in a record that takes
+    the place of the earlier one.
+    """
+    from .forcing_facts import RUN  # ruff: ignore[import-outside-top-level]
+
+    if not rules_decide() or not (rules := rules_alone(RUN)):
+        return records
+    for gives, severity in (
+        ("cannot run", SEVERITY_ERROR),
+        ("doubt", SEVERITY_WARNING),
+    ):
+        issues.extend(
+            Issue(
+                phase="C",
+                severity=severity,
+                code=finding.code,
+                message=finding.message,
+                yaml_path=finding.path,
+                site_index=finding.site_index,
+                category=finding.category,
+                suggested_value=finding.fix,
+                verdict="needs_input" if severity == SEVERITY_ERROR else "notice",
+                rule_id=finding.rule_id,
+            )
+            for report in alone
+            for finding in findings_of(report.findings, document, gives)
+        )
+    how_judged = records_of(rules, alone, unheard)
+    shared = {record.rule_id for record in how_judged if record.issue_count}
+    shared -= {record.rule_id for record in records}
+    earlier = [
+        RuleEvaluationRecord(**record)
+        for phase in phases
+        for record in phase.rule_evaluations
+        if record["rule_id"] in shared
+    ]
+    _drop_rule_evaluation_records(phases, {record.rule_id for record in earlier})
+    known = {record["rule_id"] for phase in phases for record in phase.rule_evaluations}
+    return joined(
+        [*records, *earlier],
+        [record for record in how_judged if record.rule_id not in known],
+    )
+
+
 def _validate_effective_config_forcing_and_period(
-    cfg_data: Any, source_path: Path
+    cfg_data: Any, source_path: Path, alone_out: list[Report] | None = None
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
     """Validate effective resampled forcing, period coverage, and slice for *cfg_data*.
 
     Loads and resamples single-file, one-element-list, and multi-file forcing
     (using ``on_conflict="error"``) even when ``start_time`` and ``end_time``
     are both unset, then runs the same physics-aware forcing checks as
-    :meth:`SUEWSSimulation.run` on the selected model-timestep frame.
+    :meth:`SUEWSSimulation.run` on the selected model-timestep frame. What the rules on
+    the run say that stand beside no function is added to *alone_out*.
     """
     from ...suews_sim import _resolve_and_select  # ruff: ignore[import-outside-top-level]
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
@@ -671,6 +738,7 @@ def _validate_effective_config_forcing_and_period(
             physics_dict=physics_dict,
             document=cfg_data,
             times=(period, df_forcing.index, tstep),
+            alone_out=alone_out,
         )
         if forcing_issues:
             raise ValueError("; ".join(forcing_issues))
@@ -814,6 +882,7 @@ def missing_run_ready_records(
 ) -> list[dict[str, Any]]:
     """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
 
+    The rules on the forcing that stand beside no function wait for the same.
     Used on load/parse-failure, early policy-stop, and error-gated paths where
     :func:`evaluate_runtime_readiness_for_config` does not run (or when a
     preceding phase aborted before emitting ``forcing_data``).
@@ -824,7 +893,12 @@ def missing_run_ready_records(
         for rec in phase_rep.rule_evaluations
         if isinstance(rec, Mapping)
     }
-    missing = [rid for rid in RUN_READY_RULE_IDS if rid not in present]
+    from .forcing_facts import FORCING, RUN  # ruff: ignore[import-outside-top-level]
+
+    asked = dict.fromkeys(RUN_READY_RULE_IDS)
+    if rules_decide():
+        asked |= {bound.rule.rule_id: None for bound in rules_alone(FORCING, RUN)}
+    missing = [rid for rid in asked if rid not in present]
     if not missing:
         return []
     if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
@@ -930,7 +1004,8 @@ def _check_config_engine_contract(
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
-                    category="CONFIG_CONSISTENCY",
+                    category=finding.category or "CONFIG_CONSISTENCY",
+                    suggested_value=finding.fix if finding.category else None,
                     verdict="needs_input",
                     rule_id=finding.rule_id,
                 )
@@ -1114,7 +1189,7 @@ def evaluate_runtime_readiness_for_config(
                     reason=unverified_reason,
                 )
         report_export_failure()
-        return issues, [
+        gate_records = [
             RuleEvaluationRecord(
                 rule_id="run_period", status=gate_status, reason=gate_reason
             ),
@@ -1123,9 +1198,13 @@ def evaluate_runtime_readiness_for_config(
                 rule_id="backend_readiness", status=gate_status, reason=gate_reason
             ),
         ]
+        return issues, _with_run_rules(
+            issues, gate_records, phases, cfg_data, [], (gate_status, gate_reason)
+        )
 
+    alone: list[Report] = []
     selected_index, tstep, period_issues, period_record = (
-        _validate_effective_config_forcing_and_period(cfg_data, source_path)
+        _validate_effective_config_forcing_and_period(cfg_data, source_path, alone)
     )
     issues.extend(period_issues)
 
@@ -1155,7 +1234,8 @@ def evaluate_runtime_readiness_for_config(
                 rule_id="run_period", status="blocked", reason="upstream_failed"
             )
         )
-    return issues, [*records, restart_record, backend_record]
+    records += [restart_record, backend_record]
+    return issues, _with_run_rules(issues, records, phases, cfg_data, alone)
 
 
 def _resolve_sim_config(
@@ -1253,6 +1333,20 @@ def _check_sim_run_period(
         [],
         RuleEvaluationRecord(rule_id="run_period", status="completed"),
     )
+
+
+def _judge_sim_run(
+    config_obj: Any, df_forcing: Any, df_slice: Any, bounds: tuple[Any, Any], clip: bool
+) -> list[Report]:
+    """Return what the rules on the run say that stand alone, on forcing in memory."""
+    from ...suews_sim import judge_selected_rows  # ruff: ignore[import-outside-top-level]
+
+    if df_slice is None or not isinstance(df_forcing.index, pd.DatetimeIndex):
+        return []
+    report = judge_selected_rows(
+        config_obj, df_forcing, df_slice, *bounds, clip_to_forcing=clip
+    )
+    return [] if report is None else [report]
 
 
 def _check_sim_forcing(
@@ -1615,7 +1709,8 @@ def assess_simulation_readiness(
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
-                    category="CONFIG_CONSISTENCY",
+                    category=finding.category or "CONFIG_CONSISTENCY",
+                    suggested_value=finding.fix if finding.category else None,
                     verdict="needs_input",
                     rule_id=finding.rule_id,
                 )
@@ -1678,6 +1773,14 @@ def assess_simulation_readiness(
                 rule_id="backend_readiness", status="blocked", reason="deferred_input"
             )
         )
+        runtime_records = _with_run_rules(
+            runtime_issues,
+            runtime_records,
+            report.phases,
+            config_obj,
+            [],
+            ("blocked", "deferred_input"),
+        )
     else:
         df_slice, issues, rec = _check_sim_run_period(
             config_obj,
@@ -1688,6 +1791,13 @@ def assess_simulation_readiness(
         )
         runtime_issues.extend(issues)
         runtime_records.append(rec)
+
+        alone = _judge_sim_run(
+            config_obj, df_forcing, df_slice, (start_date, end_date), clip_to_forcing
+        )
+        runtime_records = _with_run_rules(
+            runtime_issues, runtime_records, report.phases, config_obj, alone
+        )
 
         # On a cadence failure, record run_period as blocked by the upstream
         # forcing mismatch (superseding the inner forcing="off" record) and do

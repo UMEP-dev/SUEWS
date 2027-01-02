@@ -69,7 +69,7 @@ _AND = re.compile(rf"\s+and\s+(?!{_NUMBER}(?:\s|$))")
 #: of the forcing file, as in ``forcing.column.rows_outside``. A driver is a column that
 #: every run needs, an observation one that an option of the model can ask for.
 _IN_TURN = re.compile(
-    r"(?<=\.)(?<!\bforcing\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)"
+    r"(?<!\bforcing\.)\bsurface(?=\.\w)|(?<=\bforcing\.)(?:column|driver)(?=\.)"
     r"|(?<=\brun\.)observation(?=\.)|(?<=\bneeds\.)observation\b",
     re.ASCII,
 )
@@ -80,8 +80,9 @@ _CHOICE = re.compile(
     rf"\s*({_NAME})\s+is\s+(?:one\s+of\s+({_WORD}(?:\s*,\s*{_WORD})+)|({_WORD}))\s*",
     re.ASCII,
 )
-#: A value that a message shows, such as ``{z}`` or ``{usual_height.above_mean.lowest}``.
-_SHOWN = re.compile(rf"\{{({_TERM})\}}", re.ASCII)
+#: A value that a text shows, such as ``{z}`` or ``{usual_height.above_mean.lowest}``. A
+#: brace that stands for itself is doubled.
+_SHOWN = re.compile(rf"\{{\{{|\}}\}}|\{{({_TERM})\}}", re.ASCII)
 #: A number is shown with this many digits, unless it is written with a few more.
 _DIGITS, _WRITTEN = 4, 7
 
@@ -125,6 +126,12 @@ def _rounded(number: float, rounding: str) -> str:
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _shown_in(text: str | None) -> tuple[str, ...]:
+    """Return the names of the values that *text* shows."""
+    found = (part[1] for part in _SHOWN.finditer(text or ""))
+    return tuple(dict.fromkeys(filter(None, found)))
 
 
 def _plainly(value: Any) -> str:
@@ -451,10 +458,16 @@ class Rule:
         fails and ``{value}`` its number. A fact about a file, such as
         ``{forcing.file.name}``, can be shown also where the condition does not name it.
         What ``when`` names and is worked out from options of the model alone is shown
-        as these options: ``net_radiation: observed``.
+        as these options: ``net_radiation: observed``. A brace that stands for itself is
+        written twice: ``net_radiation: {{narp: {{ldown: air}}}}``.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops or a result is invalid; ``doubt`` where
         the model can calculate but the value is unusual.
+    code : str
+        What is wrong, as one of the codes in ``validation.problem_codes``, such as
+        ``value.out_of_range``.
+    category : str
+        The part of the report that a finding belongs to, such as ``LAND_COVER``.
     source : str
         What the rule rests on: the place in the model or the paper. It says so where
         there is none.
@@ -482,6 +495,16 @@ class Rule:
         model also reads values that it then makes no use of, such as the traffic in a
         run without CO2, and these can hold ``-999``. The default is ``read``. It is
         for values that a file gives, not for calculated ones.
+    suggestion : str, optional
+        What to do about it in one sentence, shown beside the message. Values stand in
+        it as in the message, and any other value of the run can: a suggestion is left
+        out where the run has no such value.
+    reported_as : str, optional
+        The id that a finding is reported under, where that is not the name of the rule.
+        Several rules can share one.
+    reported_at : str, optional
+        The end of the path of the value to point at, such as ``bldgs.sfr``, where that
+        is not the first one in the condition.
 
     Notes
     -----
@@ -493,6 +516,8 @@ class Rule:
     condition: str
     message: str
     gives: Literal["cannot run", "doubt"]
+    code: str
+    category: str
     source: str
     passes: Sequence[Mapping[str, Any]]
     fails: Sequence[Mapping[str, Any]]
@@ -500,17 +525,22 @@ class Rule:
     yardstick: Sequence[str] = ()
     skips: Sequence[Mapping[str, Any]] = ()
     judged_where: Literal["read", "needed"] = "read"
+    suggestion: str | None = None
+    reported_as: str | None = None
+    reported_at: str | None = None
 
     def __post_init__(self) -> None:
         """Refuse a rule that says nothing, or shows what its condition does not name."""
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.name):
-            raise RuleError("the name has to be written like_this")
+        for called, name in (("name", self.name), ("reported_as", self.reported_as)):
+            if name is not None and not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                raise RuleError(f"the {called} has to be written like_this")
         held = {
             "message": self.message.strip(),
             "source": self.source.strip(),
             "passes": self.passes,
             "fails": self.fails,
             "when": self.when is None or self.when.strip(),
+            "suggestion": self.suggestion is None or self.suggestion.strip(),
         }
         if empty := [entry for entry, value in held.items() if not value]:
             raise RuleError(f"{empty[0]} is empty")
@@ -537,12 +567,23 @@ class Rule:
         named |= {"name"} if self.subject else set()
         named |= {"value"} if self.subject in self.requires.names else set()
         named |= {*self.shows}
-        if unknown := [n for n in _SHOWN.findall(self.message) if n not in named]:
+        if unknown := [n for n in _shown_in(self.message) if n not in named]:
             raise RuleError(
                 f"the message shows {unknown[0]!r}, which the condition does not name"
             )
-        if re.search(r"[{}]", _SHOWN.sub("", self.message)):
-            raise RuleError("a brace in the message is not around the name of a value")
+        own = {"i", "name", "value"} - named
+        if unknown := [n for n in _shown_in(self.suggestion) if n in own]:
+            raise RuleError(
+                f"the suggestion shows {unknown[0]!r}, which stands for nothing here"
+            )
+        for called, text in (
+            ("message", self.message),
+            ("suggestion", self.suggestion),
+        ):
+            if re.search(r"[{}]", _SHOWN.sub("", text or "")):
+                raise RuleError(
+                    f"a brace in the {called} is not around the name of a value"
+                )
 
     @cached_property
     def each(self) -> tuple[Rule, ...]:
@@ -565,7 +606,7 @@ class Rule:
     @property
     def in_turn(self) -> str | None:
         """What the rule is on each of, such as ``surface`` or ``column``, or None."""
-        text = f"{self.condition} {self.when or ''} {self.message}"
+        text = f"{self.condition} {self.when or ''} {self.message} {self.suggestion}"
         found = dict.fromkeys(_IN_TURN.findall(text))
         if len(found) > 1:
             raise RuleError(f"it is on each {' and each '.join(found)} at once")
@@ -578,6 +619,7 @@ class Rule:
             condition=_IN_TURN.sub(one, self.condition),
             message=_IN_TURN.sub(one, self.message),
             when=self.when and _IN_TURN.sub(one, self.when),
+            suggestion=self.suggestion and _IN_TURN.sub(one, self.suggestion),
             yardstick=[_IN_TURN.sub(one, name) for name in self.yardstick],
         )
 
@@ -589,13 +631,28 @@ class Rule:
         """
         named = {*self.requires.names, *(n for p in self.applies for n in p.names)}
         beside = {name.rpartition(".")[0] for name in self.requires.names} - {""}
-        shown = dict.fromkeys(_SHOWN.findall(self.message))
         return tuple(
             n
-            for n in shown
+            for n in _shown_in(self.message)
             if n not in named
             and (n.startswith(_OF_A_FILE) or n.rpartition(".")[0] in beside)
         )
+
+    @property
+    def suggests(self) -> tuple[str, ...]:
+        """What the suggestion shows beside the values that the rule is judged on."""
+        named = {*self.requires.names, *(n for p in self.applies for n in p.names)}
+        own = named | {"i", "name", "value"}
+        return tuple(name for name in _shown_in(self.suggestion) if name not in own)
+
+    @property
+    def rule_id(self) -> str:
+        """The id that a finding is reported under."""
+        return self.reported_as or self.name
+
+    def says(self, name: str) -> bool:
+        """Return whether the message or the suggestion shows the value called *name*."""
+        return name in {*_shown_in(self.message), *_shown_in(self.suggestion)}
 
     @cached_property
     def requires(self) -> Condition:
@@ -667,6 +724,14 @@ class Rule:
         and ``called`` what a calculated value is about in the file. The numbers
         *in_full* are not rounded, as the reader is told them in other words too.
         """
+        return self._filled(self.message, values, in_full)
+
+    def suggest(self, values: Values, in_full: Container[float] = ()) -> str | None:
+        """Return the suggestion, if there is one, in the same way."""
+        return self.suggestion and self._filled(self.suggestion, values, in_full)
+
+    def _filled(self, text: str, values: Values, in_full: Container[float]) -> str:
+        """Return *text* with the values of a case in it."""
 
         def shown(name: str) -> str:
             if name == "name":
@@ -678,8 +743,8 @@ class Rule:
                 return written_in_full(values[name])
             if name in self.requires.names:
                 return self.requires.shown(name, values)
-            if name in self.shows:
+            if name in self.shows or name in self.suggests:
                 return written_in_full(values[name])
             return _plainly(values[name])
 
-        return _SHOWN.sub(lambda m: shown(m[1]), self.message)
+        return _SHOWN.sub(lambda m: shown(m[1]) if m[1] else m[0][0], text)

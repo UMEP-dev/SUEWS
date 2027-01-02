@@ -127,12 +127,13 @@ def compare(
         ):
             continue
         old, now = present.get((rule, site)), new.get((rule, site))
-        if not old and _beside()[rule].rule not in judged:
+        beside = _beside().get(rule)
+        if not old and beside and beside.rule not in judged:
             continue
         if not now and any(
             {(other, site), (other, None)} & (held_back | set(new))
-            for other, beside in _beside().items()
-            if beside == _beside()[rule]
+            for other, its in _beside().items()
+            if its == beside
         ):
             continue  # Another rule about the same words has the say here.
         found.append(

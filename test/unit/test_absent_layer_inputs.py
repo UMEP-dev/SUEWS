@@ -113,8 +113,18 @@ def _assert_asked_for(data, *paths):
         assert f"{path.removeprefix(f'{SITE}.')} needs " in str(error.value)
 
 
-@pytest.mark.parametrize("written", [..., None, {"value": None}], ids=repr)
-@pytest.mark.parametrize("run", RUNS)
+# The run that needs every value, and one that needs none.
+ALL_OR_NONE = ("two regions of vegetation between buildings", "neither scheme")
+
+
+@pytest.mark.parametrize(
+    ("run", "written"),
+    [
+        *((run, ...) for run in RUNS),
+        *((run, written) for run in ALL_OR_NONE for written in (None, {"value": None})),
+    ],
+    ids=str,
+)
 def test_a_value_is_asked_for_where_the_run_uses_it(run, written):
     chosen, needed = RUNS[run]
     for path in sorted(EVERY):

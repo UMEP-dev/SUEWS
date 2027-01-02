@@ -128,9 +128,13 @@ def test_every_site_is_judged_by_itself():
     }
 
 
-@pytest.mark.parametrize("bound", compile_rules(), ids=lambda bound: bound.rule.name)
-def test_what_one_rule_takes_for_right_is_stopped_by_no_other(bound):
-    for example in bound.rule.passes:
+# A rule for each surface is bound once for each, always with the same examples.
+RULES = {bound.rule.name: bound.rule for bound in compile_rules()}
+
+
+@pytest.mark.parametrize("rule", RULES.values(), ids=RULES)
+def test_what_one_rule_takes_for_right_is_stopped_by_no_other(rule):
+    for example in rule.passes:
         assert check_config(sample_for(example)).outcome != STOPS
 
 

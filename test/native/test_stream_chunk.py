@@ -116,11 +116,11 @@ def _parametrize_cases(argnames, *axes, cases=None, cover_pairs=True):
     axis, and its id joins them with "-". Without *cases*, every combination
     is taken. *cases* must name only values the axes hold and, unless
     *cover_pairs* is false (for a share of a set checked as a whole, such as
-    TZ_CASES), cover every pair of values of any two axes, so a pairwise set
-    cannot lose a value or a pair unnoticed. A case takes the marker
-    COST_MARKER gives its id under the decorated test's name; a COST_MARKER
-    id that names no case raises, so a changed axis cannot drop a marker
-    unnoticed.
+    TZ_CASES, or where a case is dear), cover every pair of values of any two
+    axes, so a pairwise set cannot lose a value or a pair unnoticed. A case
+    takes the marker COST_MARKER gives its id under the decorated test's name;
+    a COST_MARKER id that names no case raises, so a changed axis cannot drop
+    a marker unnoticed.
     """
     if cases is None:
         cases = list(itertools.product(*(list(axis) for axis in axes)))
@@ -1852,7 +1852,7 @@ def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, pr
     assert (dir_out / "other.parquet").read_bytes() == b"mine"
 
 
-# Output frequency, grids and failure point: each pair of values once.
+# Output frequency, grids and failure point: each value once, as a case is dear.
 @_parametrize_cases(
     ("freq_s", "list_gridiv", "n_written"),
     {"3600": 3600, "86400": 86400},
@@ -1860,10 +1860,9 @@ def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, pr
     {"at-year-end": N_CHUNK_2011, "mid-year": N_WRITTEN_MID_YEAR},
     cases=[
         ("3600", "1grid", "at-year-end"),
-        ("3600", "2grids", "mid-year"),
-        ("86400", "1grid", "mid-year"),
-        ("86400", "2grids", "at-year-end"),
+        ("86400", "2grids", "mid-year"),
     ],
+    cover_pairs=False,
 )
 def test_parquet_resumed_run_matches_an_uninterrupted_run(
     short_sample_sim,

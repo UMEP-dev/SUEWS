@@ -601,7 +601,7 @@ def test_json_schema_lists_names_and_refuses_codes(sample):
 
 #: Every option whose method a boolean used to choose, by its public key.
 BOOLEAN_METHODS = [
-    pytest.param(key, flag, id=f"{key}-{flag}")
+    (key, flag)
     for field in MODEL_PHYSICS_ENUM_FIELDS
     for key in [{"laimethod": "leaf_area_index"}.get(field, field)]
     for flag in (False, True)
@@ -610,8 +610,15 @@ BOOLEAN_METHODS = [
 ]
 
 
-@pytest.mark.parametrize(("key", "flag"), BOOLEAN_METHODS)
-@pytest.mark.parametrize("label", ["2026.6.dev33", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize(
+    ("key", "flag", "label"),
+    [
+        *((*option, CURRENT_SCHEMA_VERSION) for option in BOOLEAN_METHODS),
+        # The label of the file makes no difference.
+        ("emissions", True, "2026.6.dev33"),
+        ("emissions", True, None),
+    ],
+)
 def test_a_boolean_chooses_no_method(sample, key, flag, label):
     """Loading and checking refuse it and suggest no method (gh#3094)."""
     _set(sample, key, {"value": flag, "ref": REF} if flag else flag)

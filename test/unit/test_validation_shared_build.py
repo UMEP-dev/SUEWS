@@ -1,8 +1,9 @@
 """One validation check builds each document into a model once (gh#2867).
 
-A check asks the loader for a ``SUEWSConfig`` in engine-contract planning, in
-the consistency check and in runtime readiness. When they pass the same
-input, the loader builds it once and answers the later requests from memory
+A check asks the loader for a ``SUEWSConfig`` in the search for missing values,
+in engine-contract planning, in the consistency check and in runtime readiness.
+When they pass the same input, the loader builds it once and answers the later
+requests from memory
 (``shared_build``); and readiness, which has just had the loader build its
 model, no longer has the exit gate rebuild it (``exit_gate.just_built``).
 These tests pin what is shared, what is not, and that reports do not change.
@@ -134,18 +135,41 @@ def test_different_input_in_one_scope_is_built_again(_sample_raw, monkeypatch):
     assert second is not first
 
 
-def test_refused_input_is_built_by_every_caller(_sample_raw, monkeypatch):
-    """Only successful builds are remembered, so each caller sees its own error."""
+def test_refused_input_is_built_once_and_refused_again(_sample_raw, monkeypatch):
+    """Every caller gets the same errors, and its input in the same state."""
     builds = _count_builds(monkeypatch)
     bad = copy.deepcopy(_sample_raw)
     bad["sites"][0]["properties"]["lat"]["value"] = "not a number"
 
-    with shared_build.one_build_per_document():
-        for _ in range(2):
-            with pytest.raises(ValidationError):
-                SUEWSConfig._validate_raw_mapping(_prepared(bad))
+    inputs = [_prepared(bad), _prepared(bad)]
+    refusals = []
 
-    assert len(builds) == 2
+    with shared_build.one_build_per_document():
+        for data in inputs:
+            with pytest.raises(ValidationError) as refusal:
+                SUEWSConfig._validate_raw_mapping(data)
+            refusals.append(refusal.value)
+
+    assert len(builds) == 1
+    assert refusals[0].errors() == refusals[1].errors()
+    assert inputs[1]["model"] is inputs[0]["model"]
+    assert inputs[1]["sites"] == inputs[0]["sites"]
+
+
+@pytest.mark.parametrize("latitude", [51.5, "not a number"])
+def test_steps_of_a_check_share_the_loader_build(_sample_raw, monkeypatch, latitude):
+    """From the search for missing values on, the loader builds once.
+
+    It does so whether it accepts or refuses the document. Where it refuses, the
+    search also builds the plain model, which is not counted here.
+    """
+    builds = _count_builds(monkeypatch)
+    data = copy.deepcopy(_sample_raw)
+    data["sites"][0]["properties"]["lat"]["value"] = latitude
+
+    ValidationEngine().validate(data)
+
+    assert len(builds) == 1
 
 
 def test_gate_still_revalidates_while_exempting_another_object(_sample_raw):
@@ -167,7 +191,9 @@ def _no_exemption(_model):
     yield
 
 
-@pytest.mark.parametrize("case", ["sample", "all_sfr_zero", "legacy_spellings"])
+@pytest.mark.parametrize(
+    "case", ["sample", "all_sfr_zero", "legacy_spellings", "typo_and_sfr"]
+)
 def test_report_is_the_same_with_and_without_sharing(case, tmp_path, monkeypatch):
     """Sharing the build changes how often the model is built, not the report."""
     path = write_case(case, tmp_path)

@@ -18,6 +18,7 @@ import re
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.suews_cli import cli
@@ -35,7 +36,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 # Current readable aliases the loader folds itself; normalise folds them too.
 _CURRENT_ALIASES = set(PHYSICS_PUBLIC_KEY_ALIASES) | set(STEBBS_PUBLIC_KEY_ALIASES)
 
-_SAMPLE_CACHE = yaml.safe_load(
+_SAMPLE_CACHE = read_yaml(
     (files("supy") / "sample_data" / "sample_config.yml").read_text(encoding="utf-8")
 )
 

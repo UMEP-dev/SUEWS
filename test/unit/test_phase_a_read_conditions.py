@@ -40,6 +40,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 import pytest
+from quick_yaml import read_yaml
 from validator_parity_corpus import write_case
 
 from supy._env import trv_supy_module
@@ -50,6 +51,7 @@ from supy.data_model.core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.read_when import is_in, never, read_when
 from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.report_schema import ValidationReport
@@ -63,7 +65,6 @@ from supy.data_model.validation.read_conditions import (
     compile_activation_graph,
 )
 from supy.data_model.validation.source_values import source_view
-from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -79,7 +80,7 @@ _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "su
 
 
 def _load(path: Path) -> dict:
-    mapping = _yaml_io.safe_load_yaml(path.read_text(encoding="utf-8"))
+    mapping = read_yaml(path.read_text(encoding="utf-8"))
     flatten_physics_in_config(mapping)
     return mapping
 

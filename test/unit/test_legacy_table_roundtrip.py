@@ -23,7 +23,7 @@ import shutil
 import f90nml
 import pandas as pd
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 pytest.importorskip("supy")
 from supy._load import (  # noqa: PLC2701
@@ -421,7 +421,7 @@ def _forward_to_yaml(tmp: Path, template: Path):
     cfg.strict_initial_state_bounds = False
     cfg.to_yaml(tmp / "config.yml")
     df = SUEWSConfig(
-        **yaml.safe_load((tmp / "config.yml").read_text(encoding="utf-8"))
+        **read_yaml((tmp / "config.yml").read_text(encoding="utf-8"))
     ).to_df_state()
     return df
 
@@ -702,7 +702,7 @@ def _sample_df_state():
     from supy._env import trv_supy_module  # noqa: PLC0415, PLC2701
 
     cfg = SUEWSConfig(
-        **yaml.safe_load(
+        **read_yaml(
             (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
                 encoding="utf-8"
             )
@@ -840,7 +840,7 @@ def test_yaml_upgrade_chain_old_schema_to_legacy(
 
     upgraded = tmp_path / "current.yml"
     upgrade_yaml(old_yaml, upgraded, from_ver="2025.10.15")
-    cfg = SUEWSConfig(**yaml.safe_load(upgraded.read_text(encoding="utf-8")))
+    cfg = SUEWSConfig(**read_yaml(upgraded.read_text(encoding="utf-8")))
     df = cfg.to_df_state()
 
     df2 = _mlm_chain(

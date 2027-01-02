@@ -6,7 +6,7 @@ from importlib.resources import files
 import numpy as np
 import pandas as pd
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy import validate_config
 from supy.data_model.core import SUEWSConfig
@@ -172,7 +172,7 @@ def test_winter_wet(document, method, ohm):
 
 def test_live_model_and_kernel_parity():
     source = files("supy") / "sample_data" / "sample_config.yml"
-    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data = read_yaml(source.read_text(encoding="utf-8"))
     data["model"]["physics"]["snow"] = "enabled"
     cfg = SUEWSConfig.from_dict(data)
     site = cfg.sites[0]
@@ -214,7 +214,7 @@ def test_live_model_and_kernel_parity():
 
 def _sample_with_snow():
     source = files("supy") / "sample_data" / "sample_config.yml"
-    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data = read_yaml(source.read_text(encoding="utf-8"))
     data["model"]["physics"]["snow"] = "enabled"
     return data
 

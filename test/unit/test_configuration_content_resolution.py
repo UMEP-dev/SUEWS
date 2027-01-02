@@ -17,6 +17,7 @@ from click.testing import CliRunner
 from edited_sample import edit
 import numpy as np
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.suews_cli import cli
@@ -58,7 +59,7 @@ OCTOBER, NOVEMBER, JANUARY, APRIL, JUNE = ALL
 @cache
 def _file(name):
     path = FIXTURES / "release_configs" / f"{name}.yml"
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return read_yaml(path.read_text(encoding="utf-8"))
 
 
 def _sample(release, edits=None, **top):
@@ -602,7 +603,7 @@ def test_every_converter_takes_the_release_the_user_names(tmp_path):
         to_current_schema(document, from_ver=release).document
         for release in (OCTOBER, NOVEMBER)
     )
-    written = [yaml.safe_load(content) for content in _on_disk(new).values()]
+    written = [read_yaml(content) for content in _on_disk(new).values()]
     assert written == [october] * 4
     roof = "fraction_heat_capacity_roof_external"
     assert [
@@ -885,7 +886,7 @@ def test_a_file_is_written_with_the_schema_the_user_names(tmp_path):
     assert done["migration"] == "2025.10 -> 2026.4"
     [warning] = answer["warnings"]
     assert "older than the current" in warning
-    written = [yaml.safe_load(content) for content in _on_disk(new).values()]
+    written = [read_yaml(content) for content in _on_disk(new).values()]
     assert written == [{"schema_version": "2026.4", "name": "x"}] * 2
 
 

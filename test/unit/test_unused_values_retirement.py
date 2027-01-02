@@ -17,7 +17,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
@@ -141,7 +141,7 @@ def _has(data: dict, path: str) -> bool:
 
 def _sample(schema_version: str = CURRENT_SCHEMA_VERSION, **edits) -> dict:
     text = files("supy").joinpath("sample_data", "sample_config.yml")
-    data = yaml.safe_load(text.read_text(encoding="utf-8"))
+    data = read_yaml(text.read_text(encoding="utf-8"))
     data["schema_version"] = schema_version
     for name, value in edits.items():
         node, last = _parent(data, name)
@@ -230,7 +230,7 @@ def test_a_dev38_file_with_a_field_that_dev38_removed_is_refused() -> None:
 
 def test_the_last_release_file_upgrades_and_loads() -> None:
     path = Path(__file__).parents[1] / "fixtures/release_configs/2026.6.5.yml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = read_yaml(path.read_text(encoding="utf-8"))
     assert _has(data, f"{COVER}.paved.storage_drain_params.store_min")
     assert _has(data, f"{COVER}.grass.lai.lai_type")
 

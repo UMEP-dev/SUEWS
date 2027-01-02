@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import ValidationError
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
@@ -53,7 +53,7 @@ def _sample_text() -> str:
 
 
 def _sample() -> dict[str, Any]:
-    return copy.deepcopy(yaml.safe_load(_sample_text()))
+    return copy.deepcopy(read_yaml(_sample_text()))
 
 
 def _props(data: dict[str, Any]) -> dict[str, Any]:

@@ -5,7 +5,7 @@ from importlib.resources import files
 
 from pydantic import ValidationError
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 import supy
 from supy.data_model.core.config import SUEWSConfig
@@ -34,7 +34,7 @@ SITE_SCALARS = "site_scheme_scalars_present"
 @pytest.fixture(scope="module")
 def sample_document():
     source = files("supy") / "sample_data" / "sample_config.yml"
-    return yaml.safe_load(source.read_text(encoding="utf-8"))
+    return read_yaml(source.read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -1499,7 +1499,7 @@ def test_default_hot_water_profile_survives_a_save(document, tmp_path):
     """The default is written out, and the saved file is accepted again."""
     config = SUEWSConfig.from_dict(_example(document, {_SITE: REMOVE}))
     config.to_yaml(tmp_path / "saved.yml")
-    saved = yaml.safe_load((tmp_path / "saved.yml").read_text(encoding="utf-8"))
+    saved = read_yaml((tmp_path / "saved.yml").read_text(encoding="utf-8"))
     step = saved["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"][
         "holiday"
     ]["144"]

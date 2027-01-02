@@ -13,6 +13,7 @@ from edited_sample import sample_with
 import pandas as pd
 from pydantic import ValidationError
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy import validate_config
@@ -29,7 +30,7 @@ pytestmark = [
     pytest.mark.contract("C-VALID"),
 ]
 
-SAMPLE = yaml.safe_load(
+SAMPLE = read_yaml(
     files("supy").joinpath("sample_data/sample_config.yml").read_text(encoding="utf-8")
 )
 COVER = "land_cover."

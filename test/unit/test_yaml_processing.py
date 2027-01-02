@@ -7,6 +7,7 @@ from textwrap import indent
 
 from edited_sample import sample_with
 import pytest
+from quick_yaml import read_yaml
 import yaml
 from supy._env import trv_supy_module
 
@@ -38,7 +39,7 @@ class TestUptodateYaml(unittest.TestCase):
 
         # Load the standard configuration
         with cls.standard_file.open(encoding="utf-8") as f:
-            cls.standard_data = yaml.safe_load(f)
+            cls.standard_data = read_yaml(f)
 
     def test_physics_option_classification(self):
         """Test that physics options are correctly identified as URGENT."""
@@ -248,7 +249,7 @@ _KEPT_AND_REPORTED = {
 )
 def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
     """Each older or unknown key is reported by path, and none is renamed or dropped."""
-    data = yaml.safe_load(
+    data = read_yaml(
         (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
             encoding="utf-8"
         )
@@ -260,7 +261,7 @@ def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
     report = validate_config(path, write_outputs=True)
 
     assert {issue.yaml_path for issue in report.errors} == reported
-    updated = yaml.safe_load(
+    updated = read_yaml(
         (tmp_path / "updated_user.yml").read_text(encoding="utf-8")
     )
     assert _keeps(updated, data)
@@ -279,7 +280,7 @@ def test_missing_physics_option_preserves_four_space_yaml(
     sample_yaml_path, tmp_path, with_notes, prefix
 ):
     """Only the placeholder may change the sample, even with YAML in a description."""
-    data = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    data = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     del data["model"]["physics"]["stability"]
     if prefix.startswith("?"):
         del data["name"]
@@ -298,9 +299,9 @@ def test_missing_physics_option_preserves_four_space_yaml(
 
     assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
     updated = (tmp_path / "updated_config.yml").read_text(encoding="utf-8")
-    expected = yaml.safe_load(text)
+    expected = read_yaml(text)
     expected["model"]["physics"]["stability"] = {"value": None}
-    assert yaml.safe_load(updated) == expected
+    assert read_yaml(updated) == expected
     first = "        net_radiation:\n"
     placeholder = "        stability:\n          value: null\n"
     assert updated == create_uptodate_yaml_header() + text.replace(
@@ -323,7 +324,7 @@ def test_missing_option_in_unshared_physics_block(
     sample_yaml_path, tmp_path, prefix, model, physics, padding
 ):
     """Insert only in the effective block and preserve the original YAML."""
-    data = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    data = read_yaml(sample_yaml_path.read_text(encoding="utf-8"))
     options = data["model"].pop("physics")
     del options["stability"]
     block = indent(yaml.safe_dump(options, sort_keys=False), padding)
@@ -337,9 +338,9 @@ def test_missing_option_in_unshared_physics_block(
 
     assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
     updated = (tmp_path / "updated_config.yml").read_text(encoding="utf-8")
-    expected = yaml.safe_load(text)
+    expected = read_yaml(text)
     expected["model"]["physics"]["stability"] = {"value": None}
-    assert yaml.safe_load(updated) == expected
+    assert read_yaml(updated) == expected
     placeholder = indent("stability:\n  value: null\n", padding)
     assert updated == create_uptodate_yaml_header() + text.replace(
         block, placeholder + block, 1
@@ -357,12 +358,12 @@ def test_missing_switches_follow_the_indentation_of_each_block():
 
     updated = create_uptodate_yaml_with_missing_params(text, missing)
 
-    expected = yaml.safe_load(text)
+    expected = read_yaml(text)
     physics = expected["model"]["physics"]
     physics["stability"] = {"value": None}
     physics["stebbs"]["setpoint"] = {"value": None}
     physics["stebbs"]["capacitance"] = {"value": None}
-    assert yaml.safe_load(updated) == expected
+    assert read_yaml(updated) == expected
     assert updated == create_uptodate_yaml_header() + (
         'model:\n  "physics": # choices\n'
         "      stability:\n        value: null\n"
@@ -397,19 +398,19 @@ def test_missing_option_precedes_only_unshared_block_entries(before, entries):
 
     updated = create_uptodate_yaml_with_missing_params(text, missing)
 
-    expected = yaml.safe_load(text)
+    expected = read_yaml(text)
     placeholder = ""
     if entries:
         expected["model"]["physics"]["stability"] = {"value": None}
         placeholder = "    stability:\n      value: null\n"
-    assert yaml.safe_load(updated) == expected
+    assert read_yaml(updated) == expected
     assert updated == create_uptodate_yaml_header() + before + placeholder + entries
 
 
 def test_missing_option_in_empty_physics_block():
     missing = [("model.physics.stability", {"value": None}, True)]
     updated = create_uptodate_yaml_with_missing_params("model:\n  physics:", missing)
-    assert yaml.safe_load(updated) == {
+    assert read_yaml(updated) == {
         "model": {"physics": {"stability": {"value": None}}}
     }
     assert updated == create_uptodate_yaml_header() + (
@@ -423,7 +424,7 @@ def test_empty_merged_physics_block_uses_its_written_indentation():
 
     updated = create_uptodate_yaml_with_missing_params(text, missing)
 
-    assert yaml.safe_load(updated)["model"] == {
+    assert read_yaml(updated)["model"] == {
         "physics": {"stability": {"value": None}},
         "control": {"tstep": 300},
     }

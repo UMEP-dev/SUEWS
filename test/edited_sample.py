@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 import numpy as np
-import yaml
+from quick_yaml import read_yaml
 
 from supy._load import (  # ruff: ignore[import-private-name]
     _read_forcing_table,
@@ -53,7 +53,7 @@ _GRID = 1
 @lru_cache(maxsize=1)
 def _sample() -> dict[str, Any]:
     path = files("supy") / "sample_data" / "sample_config.yml"
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return read_yaml(path.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)

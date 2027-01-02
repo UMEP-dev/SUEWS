@@ -9,6 +9,7 @@ from pathlib import Path
 from click.testing import CliRunner
 from pydantic import ValidationError
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy import SUEWSSimulation
@@ -79,7 +80,7 @@ COLLISION_KEY_PAIRS: tuple[tuple[object, object], ...] = (
 def _load_sample_dict() -> dict:
     """Load the packaged sample configuration as a fresh mutable mapping."""
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        return yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+        return read_yaml(path_cfg.read_text(encoding="utf-8"))
 
 
 def _make_zero_padded_hours(base: float = 0.0) -> dict[object, float]:
@@ -258,10 +259,8 @@ def test_all_seven_profiles_normalise_across_config_export_and_simulation(
     # 4. SUEWSConfig.to_yaml and config_to_engine_yaml emit canonical "1".."24"
     yaml_out = tmp_path / "exported.yml"
     cfg_from_yaml.to_yaml(str(yaml_out))
-    exported_data = yaml.safe_load(yaml_out.read_text(encoding="utf-8"))
-    engine_data = yaml.safe_load(
-        config_to_engine_yaml(cfg_from_dict, for_file_output=False)
-    )
+    exported_data = read_yaml(yaml_out.read_text(encoding="utf-8"))
+    engine_data = read_yaml(config_to_engine_yaml(cfg_from_dict, for_file_output=False))
 
     for idx, rel_path in enumerate(SEVEN_PROFILE_PATHS, start=1):
         base = profile_bases.get(rel_path, float(idx))
@@ -318,7 +317,7 @@ def test_post_construction_mutation_validated_before_engine_export() -> None:
     cfg.sites[
         0
     ].properties.snow.snow_profile_24hr.working_day = _make_zero_padded_hours(base=3.0)
-    engine_data = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    engine_data = read_yaml(config_to_engine_yaml(cfg, for_file_output=False))
     snow_wd = engine_data["sites"][0]["properties"]["snow"]["snow_profile_24hr"][
         "working_day"
     ]
@@ -350,7 +349,7 @@ def test_post_construction_mutation_validated_before_to_yaml(tmp_path: Path) -> 
     ].properties.snow.snow_profile_24hr.working_day = _make_zero_padded_hours(base=4.0)
     valid_out = tmp_path / "valid_mutated.yml"
     cfg.to_yaml(str(valid_out))
-    dumped = yaml.safe_load(valid_out.read_text(encoding="utf-8"))
+    dumped = read_yaml(valid_out.read_text(encoding="utf-8"))
     snow_wd = dumped["sites"][0]["properties"]["snow"]["snow_profile_24hr"][
         "working_day"
     ]
@@ -397,7 +396,7 @@ def _prepare_zero_padded_sample_dir(tmp_path: Path) -> Path:
             (sample_dir / entry.name).write_bytes(entry.read_bytes())
 
     cfg_path = sample_dir / "sample_config.yml"
-    raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    raw = read_yaml(cfg_path.read_text(encoding="utf-8"))
     raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
         "working_day"
     ] = _make_zero_padded_hours(base=0.5)
@@ -421,7 +420,7 @@ def test_published_yaml_carries_canonical_hour_keys(tmp_path: Path) -> None:
     )
     assert not report.has_errors, report.issues
     updated_path = Path(report.phases[-1].yaml_out)
-    props = yaml.safe_load(updated_path.read_text(encoding="utf-8"))["sites"][0][
+    props = read_yaml(updated_path.read_text(encoding="utf-8"))["sites"][0][
         "properties"
     ]
     heat = props["anthropogenic_emissions"]["heat"]
@@ -489,7 +488,7 @@ def test_incomplete_profile_is_refused_and_not_padded_with_null(
     assert errors, report.issues
     if missing == "hour":
         assert any("missing hours: [24]" in issue.message for issue in errors)
-    published = yaml.safe_load(
+    published = read_yaml(
         (tmp_path / "updated_incomplete.yml").read_text(encoding="utf-8")
     )
     assert _get_nested(published["sites"][0]["properties"], rel_path) == profile

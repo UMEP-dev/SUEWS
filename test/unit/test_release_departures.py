@@ -8,6 +8,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.suews_cli import cli
@@ -36,7 +37,7 @@ RELEASES = ("2025.10.15", "2025.11.20", "2026.1.28", "2026.4.3", "2026.6.5")
 
 @cache
 def _template(release):
-    return yaml.safe_load((FIXTURES / f"{release}.yml").read_text(encoding="utf-8"))
+    return read_yaml((FIXTURES / f"{release}.yml").read_text(encoding="utf-8"))
 
 
 def _document(release=JUNE):
@@ -471,7 +472,7 @@ def test_examples_of_the_rule(example):
 
 def test_a_current_file_is_left_to_the_check_on_fields():
     sample = files("supy").joinpath("sample_data", "sample_config.yml")
-    document = yaml.safe_load(sample.read_text(encoding="utf-8"))
+    document = read_yaml(sample.read_text(encoding="utf-8"))
     document["sites"][0]["properties"]["latt"] = 1
 
     report = validate_config(document, mode="public", forcing="off", science_fixes="suggest")

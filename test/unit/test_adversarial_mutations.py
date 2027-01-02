@@ -40,7 +40,7 @@ from _physics_anchors import (  # ruff: ignore[import-private-name]
 )
 from pydantic import ValidationError
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 from supy._run_rust import (  # ruff: ignore[import-private-name]
     _engine_document,
@@ -536,7 +536,7 @@ def test_without_a_change_the_engine_gets_each_input_as_written(
         warnings.simplefilter("error")
         config = SUEWSConfig.from_dict(document)
         text = config_to_engine_yaml(config)
-    engine = yaml.safe_load(text)
+    engine = read_yaml(text)
     lost = [
         _name(place)
         for place in _inputs(document)

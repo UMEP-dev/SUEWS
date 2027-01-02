@@ -14,6 +14,7 @@ import re
 
 import jsonschema
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.data_model.configuration.migration import SchemaMigrator
@@ -74,7 +75,7 @@ def _code(physics, field):
 @pytest.fixture
 def sample():
     text = files("supy").joinpath("sample_data", "sample_config.yml").read_text(encoding="utf-8")
-    return yaml.safe_load(text)
+    return read_yaml(text)
 
 
 def _set(document, field, value):
@@ -143,7 +144,7 @@ def test_release_configurations_convert_to_names(path, tmp_path):
     """The configurations each release shipped and saved leave no code behind."""
     target = tmp_path / "current.yml"
     upgrade_yaml(path, target, from_ver=path.stem)
-    document = yaml.safe_load(target.read_text(encoding="utf-8"))
+    document = read_yaml(target.read_text(encoding="utf-8"))
 
     assert not written.find_numeric_option_codes(document)
     assert written.respell_options(document) == []
@@ -158,7 +159,7 @@ def test_converting_a_current_file_names_its_codes(sample, tmp_path):
 
     upgrade_yaml(source, target)
 
-    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    physics = read_yaml(target.read_text(encoding="utf-8"))["model"]["physics"]
     assert physics["stability"] == {"value": "BH71", "ref": REF}
     assert _code(SUEWSConfig.from_yaml(str(target)).model.physics, "stability") == 4
 
@@ -186,7 +187,7 @@ def test_reserved_code_is_left_for_its_author(label, field, code, name, tmp_path
     )
     assert f"model.physics.{field} is the reserved code {code}" in warning
     assert name in warning
-    converted = yaml.safe_load(target.read_text(encoding="utf-8"))
+    converted = read_yaml(target.read_text(encoding="utf-8"))
     assert converted["model"]["physics"][field] == code
     report = validate_config(converted, mode="dev")
     [issue] = [i for i in report.errors if i.yaml_path == f"model.physics.{field}"]
@@ -362,7 +363,7 @@ def test_unknown_net_radiation_name_shows_the_forms_to_write(sample):
         assert "Orthogonal decomposed mappings" not in message
         assert re.findall(r"`([^`]+)`", message) == listed
 
-    forms = [yaml.safe_load(text) for text in listed]
+    forms = [read_yaml(text) for text in listed]
     assert {
         _code({"net_radiation": form}, "net_radiation"): form for form in forms
     } == written.readable_forms("net_radiation")
@@ -441,7 +442,7 @@ def test_saved_configuration_names_its_options(sample, tmp_path):
     path = tmp_path / "saved.yml"
     config.to_yaml(str(path))
 
-    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    saved = read_yaml(path.read_text(encoding="utf-8"))
     assert not written.find_numeric_option_codes(saved)
     reloaded = SUEWSConfig.from_yaml(str(path))
     for name in (*MODEL_PHYSICS_ENUM_FIELDS, *STEBBS_PHYSICS_ENUM_FIELDS):
@@ -665,7 +666,7 @@ def test_a_file_from_before_the_names_still_converts(sample, tmp_path):
     source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
     source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
     upgrade_yaml(source, target)
-    written = yaml.safe_load(target.read_text(encoding="utf-8"))
+    written = read_yaml(target.read_text(encoding="utf-8"))
     assert written["model"]["physics"]["emissions"] == {"heat": "L11"}
 
 

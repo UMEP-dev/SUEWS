@@ -7,6 +7,7 @@ import re
 
 from click.testing import CliRunner
 import pytest
+from quick_yaml import read_yaml
 import yaml
 
 from supy.cmd.suews_cli import cli
@@ -40,7 +41,7 @@ FRACTION_SUM = ("land_cover.fraction_sum", "sites[0].properties.land_cover.paved
 
 @cache
 def _saved(release):
-    return yaml.safe_load((FIXTURES / f"{release}.yml").read_text(encoding="utf-8"))
+    return read_yaml((FIXTURES / f"{release}.yml").read_text(encoding="utf-8"))
 
 
 def _file(*entries, release=JUNE):

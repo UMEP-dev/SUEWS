@@ -17,7 +17,7 @@ import re
 from typing import Any
 
 import pytest
-import yaml
+from quick_yaml import read_yaml
 
 import supy
 
@@ -39,7 +39,7 @@ _PROHIBITED_ADVICE_RE = re.compile(
 
 def _load_sample_dict() -> dict[str, Any]:
     sample = files("supy") / "sample_data" / "sample_config.yml"
-    return yaml.safe_load(sample.read_text(encoding="utf-8"))
+    return read_yaml(sample.read_text(encoding="utf-8"))
 
 
 def _land_cover_eval(report: Any) -> dict[str, Any]:

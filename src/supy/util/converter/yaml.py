@@ -1,5 +1,6 @@
 """YAML conversion functionality for SUEWS configuration."""
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import tempfile
@@ -20,7 +21,13 @@ from ...data_model.core.type import RefValue
 from ...data_model.validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from .table import convert_table, detect_table_version, list_ver_from
 from .table.table import _find_runcontrol, _placeholder_state, _read_input_dir
-from .yaml_upgrade import YamlUpgradeError, _protect_input, _same_file
+from .water_use_forcing import state_observes_water_use
+from .yaml_upgrade import (
+    WATER_USE_MIGRATION_MESSAGE,
+    YamlUpgradeError,
+    _protect_input,
+    _same_file,
+)
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
 TABLE_VER_CURRENT = "2025a"
@@ -490,6 +497,17 @@ def _protect_table_inputs(runcontrol: Path, output: Path) -> None:
                 _protect_input(path, output)
 
 
+@dataclass
+class _BuiltConfiguration:
+    """A configuration built from tables or a df_state, before it is written."""
+
+    config: SUEWSConfig
+    df_state: pd.DataFrame
+    warnings: list[str]
+    # Tables and older df_state layouts come with forcing that gives Wuh in m3.
+    wuh_in_m3: bool
+
+
 def convert_to_yaml(
     input_file: str,
     output_file: str,
@@ -519,7 +537,31 @@ def convert_to_yaml(
         to stderr; and legacy table files the conversion ignored because they
         differ from the same-named file in ``FileInputPath`` that it read
         instead (gh#2649), each also logged through the SuPy logger. Empty when there are none.
+
+    Raises
+    ------
+    YamlUpgradeError
+        If the input uses observed water use whose forcing gives ``Wuh`` in m3.
+        Such an input is converted together with its forcing.
     """
+    built = _build_configuration(
+        input_file, output_file, from_ver, debug_dir, validate_profiles
+    )
+    if built.wuh_in_m3 and state_observes_water_use(built.df_state):
+        raise YamlUpgradeError(WATER_USE_MIGRATION_MESSAGE)
+    click.echo(f"Saving to: {output_file}")
+    built.config.to_yaml(Path(output_file), include_internal=True)
+    return built.warnings
+
+
+def _build_configuration(
+    input_file: str,
+    output_file: str,
+    from_ver: Optional[str] = None,
+    debug_dir: Optional[str] = None,
+    validate_profiles: bool = True,
+) -> _BuiltConfiguration:
+    """Build the configuration that ``convert_to_yaml`` writes to ``output_file``."""
     from . import detect_input_type
     from .df_state import (
         load_df_state_file,
@@ -532,6 +574,7 @@ def convert_to_yaml(
 
     temp_dir_obj = None
     list_warnings: list[str] = []
+    wuh_in_m3 = True
 
     try:
         # Detect input type from file
@@ -553,6 +596,7 @@ def convert_to_yaml(
             # Check version and convert if needed
             version = detect_df_state_version(df_state)
             click.echo(f"  Detected format: {version}")
+            wuh_in_m3 = version != "current"
 
             if version == "old":
                 click.echo("  Converting from old format to current...")
@@ -609,12 +653,8 @@ def convert_to_yaml(
         else:
             raise click.ClickException(f"Unexpected input type: {input_type}")
 
-        # Save to YAML
-        click.echo(f"Saving to: {output_path}")
-        config.to_yaml(output_path, include_internal=True)
-
     finally:
         if temp_dir_obj:
             temp_dir_obj.cleanup()
 
-    return list_warnings
+    return _BuiltConfiguration(config, df_state, list_warnings, wuh_in_m3)

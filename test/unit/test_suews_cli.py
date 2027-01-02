@@ -725,19 +725,29 @@ def test_convert_dispatcher_matches_legacy(tmp_path) -> None:
     if not fixture_nml.exists():
         pytest.skip(f"Fixture not available at {fixture_nml}")
 
-    out_dispatcher = tmp_path / "via_dispatcher.yml"
-    out_legacy = tmp_path / "via_legacy.yml"
+    out_dispatcher = tmp_path / "dispatcher" / "config.yml"
+    out_legacy = tmp_path / "legacy" / "config.yml"
+
+    def _options(output):
+        # The fixture sets WaterUseMethod=1, whose Wuh was in m3, so it
+        # converts only together with its forcing.
+        return [
+            "-i", str(fixture_nml), "-o", str(output),
+            "--forcing", str(fixture_nml.parent / "Input" / "test_2017_data_15.txt"),
+            "--forcing-output", str(output.with_name("forcing.txt")),
+            "--manifest", str(output.with_name("manifest.json")),
+        ]
 
     runner = CliRunner()
     result_dispatcher = runner.invoke(
         cli,
-        ["convert", "-i", str(fixture_nml), "-o", str(out_dispatcher)],
+        ["convert", *_options(out_dispatcher)],
     )
     assert result_dispatcher.exit_code == 0, result_dispatcher.output
 
     result_legacy = runner.invoke(
         convert_table_cmd,
-        ["-i", str(fixture_nml), "-o", str(out_legacy)],
+        _options(out_legacy),
     )
     assert result_legacy.exit_code == 0, result_legacy.output
 

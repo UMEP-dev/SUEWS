@@ -48,6 +48,7 @@ def _state(**values: float | None) -> dict[str, Any]:
 def _rule(**parts: Any) -> Rule:
     """Return a rule that no function stands beside."""
     given = {"message": "It is so.", "gives": "cannot run", "source": "A test"}
+    given |= {"code": "value.out_of_range", "category": "INITIAL_STATES"}
     return Rule(name="made_here", passes=[{}], fails=[{}], **(given | parts))
 
 

@@ -137,6 +137,7 @@ def _frame(**columns: Any) -> pd.DataFrame:
 
 def _rule(**parts: Any) -> Rule:
     given = {"message": "Too short.", "gives": "cannot run", "source": "A test"}
+    given |= {"code": "forcing.invalid", "category": "FORCING"}
     return Rule(name="made_here", passes=[{}], fails=[{}], **(given | parts))
 
 
@@ -535,7 +536,7 @@ def test_the_check_of_the_observations_has_every_fact_about_the_run(told, monkey
     """So no rule on the run is left out for want of one, whatever it names."""
     given = []
 
-    def note(said: Any, document: Any, facts: Mapping[str, Any]) -> Any:
+    def note(said: Any, document: Any, facts: Mapping[str, Any], **_: Any) -> Any:
         given.append(set(facts))
         return [], said
 
@@ -675,7 +676,7 @@ def test_an_example_can_hold_one_column_against_another():
 def test_an_example_has_the_run_that_a_validation_has(tmp_path, monkeypatch, changes):
     given = []
 
-    def note(said: Any, document: Any, facts: Mapping[str, Any]) -> Any:
+    def note(said: Any, document: Any, facts: Mapping[str, Any], **_: Any) -> Any:
         given.append(facts)
         return [], said
 

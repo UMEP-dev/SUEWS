@@ -29,6 +29,8 @@ RULE = {
     "condition": "z > 10",
     "message": "z ({z} m) is low.",
     "gives": "doubt",
+    "code": "value.out_of_range",
+    "category": "SITE",
     "source": "made up",
     "passes": [{"z": 40}],
     "fails": [{"z": 5}],

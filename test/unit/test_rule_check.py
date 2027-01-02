@@ -692,6 +692,7 @@ def _judge(
 ) -> Report:
     """Judge a made-up rule on the sample with the values of *example*."""
     texts = {"name": "made_up", "gives": "doubt", "source": "made up"}
+    texts |= {"code": "value.out_of_range", "category": "SITE"}
     examples = {"passes": [{}], "fails": [{}]}
     rule = Rule(condition=condition, message=message, **texts, **examples, **more)
     return check_config(sample_for(example), rules=bind_rules([rule]))

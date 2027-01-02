@@ -676,6 +676,8 @@ def test_a_name_without_a_meaning_is_refused(parts, said):
             Rule(
                 name="made_here",
                 gives="doubt",
+                code="value.out_of_range",
+                category="FORCING",
                 source="A test",
                 passes=[{}],
                 fails=[{}],
@@ -692,6 +694,8 @@ def test_a_calculated_value_needs_the_facts_that_it_is_made_from():
         condition="sunshine_at_night.hours == 0",
         message="Too much.",
         gives="doubt",
+        code="value.out_of_range",
+        category="FORCING",
         source="A test",
         passes=[{}],
         fails=[{}],

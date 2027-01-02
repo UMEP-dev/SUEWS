@@ -611,7 +611,7 @@ def test_a_rule_says_as_much_as_the_function_beside_it(name, example):
     present = [r for r in RulesRegistry.rules[function](context) if r.status != "PASS"]
     new = DecidingRules(context).decide(function, present)
     said = Counter((r.status, r.code) for r in present)
-    assert STANDS_BESIDE[name].code in {code for _, code in said}
+    assert _own_rules()[name].code in {code for _, code in said}
     assert Counter((r.status, r.code) for r in new) == said
 
 

@@ -1,7 +1,8 @@
 """Build a configuration once per document within one validation check.
 
 One check of a configuration asks the loader for a ``SUEWSConfig`` at
-several points: engine-contract planning needs to know which paths the model
+several points: the search for missing values reads the defaults that the
+model fills in, engine-contract planning needs to know which paths the model
 refuses, the consistency check turns model errors into findings, runtime
 readiness runs ``validate_for_engine`` on the model, and, when earlier checks
 failed, the engine contract is evaluated alongside those errors. When the
@@ -14,9 +15,10 @@ path), so that request is built separately.
 Inside :func:`one_build_per_document`, ``SUEWSConfig._validate_raw_mapping``
 remembers each model it builds, keyed by the content of its whole input
 (the bookkeeping keys included), and answers a later request with the same
-input from memory. Only successful builds are remembered: a refused document
-is built again by each caller, so every error is raised and reported exactly
-as before. Outside the scope nothing is remembered.
+input from memory. A refusal is remembered as well: each later request raises
+the same ``ValidationError``, so every caller reports the same errors. Callers
+read the error and never change it. Any other exception is not remembered.
+Outside the scope nothing is remembered.
 
 The model is shared by the callers that asked for it, so they must treat it
 as read-only: no stage may change its fields. Stages only add private
@@ -62,7 +64,10 @@ def one_build_per_document() -> Iterator[None]:
 
 
 def recall(config_data: dict) -> tuple[str | None, Any]:
-    """Return ``(key, model)`` for *config_data*; ``model`` is ``None`` if not built.
+    """Return ``(key, outcome)`` for *config_data*.
+
+    ``outcome`` is the model, the ``ValidationError`` where the loader refused
+    the input, or ``None`` if it was not built yet.
 
     The key is ``None`` outside the scope, during an exit-gate re-validation,
     or when the input holds values that cannot be spelled by content
@@ -77,14 +82,14 @@ def recall(config_data: dict) -> tuple[str | None, Any]:
     entry = builds.get(key)
     if entry is None:
         return key, None
-    model, replaced = entry
+    outcome, replaced = entry
     for name, value in replaced.items():
         config_data[name] = list(value) if isinstance(value, list) else value
-    return key, model
+    return key, outcome
 
 
-def remember(key: str | None, config_data: dict, model: Any) -> None:
-    """Remember *model*, built from the input spelled *key*."""
+def remember(key: str | None, config_data: dict, outcome: Any) -> None:
+    """Remember *outcome*, a model or a refusal, of the input spelled *key*."""
     builds = _BUILDS.get()
     if key is None or builds is None:
         return
@@ -94,4 +99,4 @@ def remember(key: str | None, config_data: dict, model: Any) -> None:
         if name in config_data
         for value in (config_data[name],)
     }
-    builds[key] = (model, replaced)
+    builds[key] = (outcome, replaced)

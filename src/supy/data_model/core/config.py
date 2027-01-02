@@ -4364,12 +4364,18 @@ class SUEWSConfig(DataModelBase):
 
         Inside ``shared_build.one_build_per_document`` (one validation
         check), a second request with the same input returns the model
-        already built for it (gh#2867).
+        already built for it (gh#2867), or raises the refusal again.
         """
         memo_key, built = shared_build.recall(config_data)
+        if isinstance(built, ValidationError):
+            raise built.with_traceback(None)
         if built is not None:
             return built
-        config = cls._build_from_raw_mapping(config_data)
+        try:
+            config = cls._build_from_raw_mapping(config_data)
+        except ValidationError as refusal:
+            shared_build.remember(memo_key, config_data, refusal)
+            raise
         shared_build.remember(memo_key, config_data, config)
         return config
 

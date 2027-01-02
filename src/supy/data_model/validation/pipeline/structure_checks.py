@@ -527,8 +527,36 @@ def _presence_value_missing(value: object) -> bool:
     return value is PydanticUndefined or value is None
 
 
+def _model_or_document(user_data: dict, checked_data: dict | None):
+    """Return the model built from *user_data*, or *user_data* where none can be.
+
+    Within a check, *checked_data* is the same document with its ``ref`` blocks.
+    The later steps ask the loader for the model of that document, so asking for
+    it here as well lets one build serve all of them (``shared_build``). The
+    loader is stricter than is needed here, for example about unknown names:
+    what it refuses gets the plain build.
+    """
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    if checked_data is not None:
+        try:
+            # Muted, as a later step logs the schema version.
+            with _mute_supy_logs():
+                prepared, _ = SUEWSConfig._prepare_raw_input(
+                    checked_data, _entry_prepared=True
+                )
+            return SUEWSConfig._validate_raw_mapping(prepared)
+        except Exception:
+            pass  # A later step asks for the same build and reports the error.
+    try:
+        return SUEWSConfig.model_validate(deepcopy(user_data))
+    except (ValidationError, TypeError, ValueError, ArithmeticError):
+        # Malformed input remains available to the later type checks.
+        return user_data
+
+
 def find_missing_parameters_from_schema(
-    user_data, *, _normalised: bool = False
+    user_data, *, _normalised: bool = False, _checked_data: dict | None = None
 ) -> list:
     """Report read, schema-required values missing after model defaults.
 
@@ -539,6 +567,9 @@ def find_missing_parameters_from_schema(
     Model validation supplies derived defaults when the document is accepted.
     For an incomplete document, the owning field's defaults remain available
     without replacing explicit nulls or accepting invalid user values.
+
+    *_checked_data* is given within a check: the document that the later steps
+    read, of which *user_data* is a copy without the ``ref`` blocks.
     """
     from ...core.config import SUEWSConfig
 
@@ -557,11 +588,7 @@ def find_missing_parameters_from_schema(
 
     read_view = _phase_a_read_view(user_data)
     switch_view = _undecided_switch_view(user_data, read_view)
-    try:
-        values = SUEWSConfig.model_validate(deepcopy(user_data))
-    except (ValidationError, TypeError, ValueError, ArithmeticError):
-        # Malformed input remains available to the later type checks.
-        values = user_data
+    values = _model_or_document(user_data, _checked_data)
     missing: list = []
 
     def _walk(node, authored, model_cls, path: str) -> None:

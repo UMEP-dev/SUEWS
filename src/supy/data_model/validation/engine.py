@@ -2078,7 +2078,7 @@ def _run_phase_a_in_memory(
 
     working_no_ref = phase_a._strip_ref_blocks(working)
     missing_params = phase_a.find_missing_parameters_from_schema(
-        working_no_ref, _normalised=True
+        working_no_ref, _normalised=True, _checked_data=working
     )
     extra_params = phase_a.find_extra_parameters_from_schema(
         working_no_ref, _normalised=True

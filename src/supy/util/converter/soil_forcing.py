@@ -504,8 +504,8 @@ def _read_configuration(
         raise YamlUpgradeError(exc.message) from exc
     if not built.wuh_in_m3:
         raise YamlUpgradeError(
-            "This df_state has the current layout, so its forcing needs no conversion; "
-            "convert it without --forcing."
+            "This df_state was written after Wuh changed to mm, so its forcing needs no "
+            "conversion. Convert it without --forcing."
         )
     with tempfile.TemporaryDirectory() as folder:
         draft = Path(folder) / "configuration.yml"

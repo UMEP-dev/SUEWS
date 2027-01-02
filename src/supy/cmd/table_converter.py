@@ -54,8 +54,8 @@ except ImportError:
         "- ``RunControl.nml`` / ``.nml``: legacy SUEWS table set\n"
         "- ``.csv`` / ``.pkl``: df_state snapshot\n"
         "- ``.yml`` / ``.yaml``: older-release YAML (cross-release upgrade)\n\n"
-        "An input with observed soil moisture or observed water use converts "
-        "together with its forcing: add --forcing, --forcing-output and "
+        "An input with observed water use, or a YAML with observed soil moisture, "
+        "converts together with its forcing: add --forcing, --forcing-output and "
         "--manifest.\n\n"
         "For YAML with a missing or reused schema label, conversion requires "
         "a unique match against released inputs. Use -f <release tag> to override."
@@ -99,7 +99,7 @@ except ImportError:
     "debug_dir",
     help=(
         "Optional directory to keep intermediate conversion files for "
-        "debugging table/df_state runs. Ignored for YAML upgrades."
+        "debugging table/df_state runs. Ignored for YAML upgrades and with --forcing."
     ),
     type=click.Path(),
     required=False,
@@ -112,7 +112,7 @@ except ImportError:
     default=False,
     help=(
         "Disable automatic profile validation and creation of missing profiles "
-        "(table/df_state paths only)."
+        "(table/df_state paths only; ignored with --forcing)."
     ),
 )
 @click.option(

@@ -1706,11 +1706,13 @@ def observes_water_use(document: Mapping) -> bool:
     physics = model.get("physics") if isinstance(model, Mapping) else None
     if not isinstance(physics, Mapping):
         return False
-    return any(
-        resolve_water_use_code(physics[key]) == 1
+    given = [
+        physics[key]
         for key in ledger.spellings_of("ModelPhysics", "water_use")
         if key in physics
-    )
+    ]
+    # Older releases read ``true`` as method 1.
+    return any(resolve_water_use_code(v) == 1 or _soil_raw(v) is True for v in given)
 
 
 def reads_water_use_volume(from_schema: str) -> bool:

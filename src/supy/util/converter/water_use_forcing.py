@@ -16,7 +16,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from supy.data_model.core.field_names import spellings_of
+from supy.data_model.core.field_names import bridge_columns, spellings_of
 
 from ..._load import WUH_LANDCOVER_SUFFIXES
 from .yaml_upgrade import YamlUpgradeError, _soil_raw
@@ -88,9 +88,10 @@ def _shared(depths: list) -> WaterUseDepths:
         for other in depths[1:]
     ):
         raise YamlUpgradeError(
-            "The sites share one forcing file but differ in surface area, land cover "
-            "or irrigation_fraction, so the same Wuh volume is a different depth at "
-            "each. Convert each site separately, with its own forcing file."
+            "The sites differ in surface area, land cover or irrigation_fraction, so "
+            "the same Wuh volume is a different depth at each, and one converted "
+            "forcing file cannot serve them all. Convert each site separately, with "
+            "its own forcing file."
         )
     return depths[0]
 
@@ -143,6 +144,7 @@ def depths_from_document(document: dict) -> WaterUseDepths:
 
 def depths_from_state(df_state: pd.DataFrame) -> WaterUseDepths:
     """Read the depths from the initial state built from tables or a snapshot."""
+    fraction = bridge_columns("SurfaceProperties")["irrigation_fraction"]
     return _shared([
         _depths(
             f"grid {grid}",
@@ -151,7 +153,7 @@ def depths_from_state(df_state: pd.DataFrame) -> WaterUseDepths:
                 float(row["sfr_surf", f"({i},)"])
                 for i in range(len(WUH_LANDCOVER_SUFFIXES))
             ],
-            [float(row[f"irrfrac{name}", "0"]) for name in WUH_LANDCOVER_SUFFIXES],
+            [float(row[f"{fraction}{name}", "0"]) for name in WUH_LANDCOVER_SUFFIXES],
         )
         for grid, row in df_state.iterrows()
     ])
@@ -159,10 +161,21 @@ def depths_from_state(df_state: pd.DataFrame) -> WaterUseDepths:
 
 def state_observes_water_use(df_state: pd.DataFrame) -> bool:
     """Return whether any grid of an initial state selects observed water use."""
-    column = ("waterusemethod", "0")
+    column = (bridge_columns("ModelPhysics")["water_use"], "0")
     return column in df_state.columns and bool(
         pd.to_numeric(df_state[column], errors="coerce").eq(1).any()
     )
+
+
+def state_predates_depths(df_state: pd.DataFrame) -> bool:
+    """Return whether a saved initial state comes from a release that read m3.
+
+    A df_state carries no version. No release up to 2026.6.5 writes the column
+    asked for here, and every later development version does. A difference from
+    the packaged sample does not tell: the number of vertical layers and a
+    final state change the columns as well.
+    """
+    return "kdown_split_method" not in df_state.columns.get_level_values(0)
 
 
 def find_water_use_column(header: list) -> Optional[int]:
@@ -204,8 +217,14 @@ def convert_water_use_table(table, depths: WaterUseDepths, replace_token):
     names = [f"wuh_{name}" for name in WUH_LANDCOVER_SUFFIXES]
     column = find_water_use_column(header)
     if column is None:
+        depth = [name for name in header if name.lower() == "wu_mm"]
         raise YamlUpgradeError(
             "The configuration uses observed water use, but the forcing has no Wuh column."
+            + (
+                f" Its {depth[0]} column is named for mm, which needs no conversion."
+                if depth
+                else ""
+            )
         )
     present = sorted({name.lower() for name in header} & set(names))
     if present:
@@ -236,6 +255,13 @@ def convert_water_use_table(table, depths: WaterUseDepths, replace_token):
     else:
         lines[header_line] = append(lines[header_line], names)
     warnings = []
+    missing = int(volumes.isna().sum())
+    if missing:
+        warnings.append(
+            f"Wuh is missing in {missing} of {len(volumes)} rows and stays missing. The "
+            "model refuses to run with observed water use over such rows: give them a "
+            "value, or choose a period without them."
+        )
     if depths.site_mean == 0 and volumes.gt(0).any():
         warnings.append(NO_IRRIGATED_AREA)
     return (

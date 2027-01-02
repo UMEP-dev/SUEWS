@@ -3,18 +3,24 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import shutil
 
+import click
 from click.testing import CliRunner
 import pandas as pd
 import pytest
 from quick_yaml import read_yaml
 import yaml
 
+from supy._env import trv_supy_module
+from supy.cmd.suews_cli import cli
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.core.config import SUEWSConfig
+from supy.util.converter.df_state import load_df_state_file
 from supy.util.converter.soil_forcing import convert_soil_observation_files
 from supy.util.converter.water_use_forcing import depths_from_state
+from supy.util.converter.yaml import convert_to_yaml
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     capture_upgrade_log,
@@ -28,6 +34,7 @@ pytestmark = [
     pytest.mark.contract("C-ERROR", "C-MIGRATE"),
 ]
 FIXTURES = Path(__file__).parents[1] / "fixtures"
+SAMPLE = trv_supy_module / "sample_data" / "sample_config.yml"
 RELEASE = FIXTURES / "release_configs" / "2026.6.5.yml"
 SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
 HEADER = (
@@ -109,7 +116,9 @@ def test_configuration_alone_is_refused(tmp_path, observed):
         migrate_document(observed, "2026.6.5")
 
 
-@pytest.mark.parametrize("selector", [1, {"value": 1}, "observed", "1"])
+@pytest.mark.parametrize(
+    "selector", [1, {"value": 1}, "observed", "1", True, {"value": True}]
+)
 @pytest.mark.parametrize("name", ["water_use", "waterusemethod"])
 def test_every_spelling_of_the_selector_is_refused(observed, name, selector):
     physics = observed["model"]["physics"]
@@ -330,3 +339,66 @@ def test_state_depths_follow_the_irrigated_area():
     assert depths.site_mean == pytest.approx(0.02)
     assert dict(zip(SURFACES, depths.surfaces))["grass"] == pytest.approx(1000 / 30000)
     assert dict(zip(SURFACES, depths.surfaces))["water"] == pytest.approx(500 / 30000)
+
+
+def _snapshot(folder, *, release):
+    """Save a df_state with observed water use, as a release or as today's model."""
+    if release:
+        state = load_df_state_file(FIXTURES / "legacy_format" / "old_df_state.csv")
+    else:
+        cfg = read_yaml(SAMPLE.read_text(encoding="utf-8"))
+        state = SUEWSConfig.model_validate(cfg).to_df_state()
+        # A final state holds more columns than the packaged sample.
+        state["added_by_a_run", "0"] = 1.0
+    state["waterusemethod", "0"] = 1
+    path = folder / "state.csv"
+    state.to_csv(path)
+    return path
+
+
+def test_snapshot_of_a_release_is_refused(tmp_path):
+    target = tmp_path / "config.yml"
+    with pytest.raises(YamlUpgradeError, match="Wuh in m3"):
+        convert_to_yaml(str(_snapshot(tmp_path, release=True)), str(target))
+    assert not target.exists()
+
+
+def test_snapshot_of_the_current_model_keeps_its_depths(tmp_path):
+    source, target = _snapshot(tmp_path, release=False), tmp_path / "config.yml"
+    convert_to_yaml(str(source), str(target))
+    assert target.exists()
+    forcing = tmp_path / "old.txt"
+    forcing.write_text(_forcing(), encoding="utf-8")
+    with pytest.raises(YamlUpgradeError, match="needs no conversion"):
+        convert_soil_observation_files(
+            source,
+            forcing,
+            *(tmp_path / name for name in ("new.yml", "new.txt", "new.json")),
+        )
+
+
+def test_tables_with_observed_soil_moisture_say_so(tmp_path, observed_tables):
+    folder = tmp_path / "tables"
+    shutil.copytree(observed_tables.parent, folder)
+    control = folder / observed_tables.name
+    text = re.sub(
+        r"(?im)^\s*SMDMethod\s*=.*$", "SMDMethod=1", control.read_text(encoding="utf-8")
+    )
+    assert "SMDMethod=1" in text
+    control.write_text(text, encoding="utf-8")
+    with pytest.raises(click.ClickException, match="observed soil moisture"):
+        convert_to_yaml(str(control), str(tmp_path / "config.yml"), "2025a")
+
+
+@pytest.mark.parametrize("command", [["validate"], ["schema", "migrate"]])
+def test_other_commands_give_the_same_instruction(tmp_path, observed, command):
+    source = tmp_path / "old.yml"
+    source.write_text(yaml.safe_dump(observed), encoding="utf-8")
+    result = CliRunner().invoke(cli, [*command, str(source)])
+    assert result.exit_code != 0
+    assert "Wuh in m3" in result.output
+
+
+def test_missing_volumes_are_counted(tmp_path, observed):
+    report, _ = _convert(tmp_path, observed)
+    assert any("missing in 1 of 4 rows" in message for message in report["warnings"])

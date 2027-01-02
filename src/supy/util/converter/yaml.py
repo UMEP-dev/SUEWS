@@ -21,7 +21,7 @@ from ...data_model.core.type import RefValue
 from ...data_model.validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from .table import convert_table, detect_table_version, list_ver_from
 from .table.table import _find_runcontrol, _placeholder_state, _read_input_dir
-from .water_use_forcing import state_observes_water_use
+from .water_use_forcing import state_observes_water_use, state_predates_depths
 from .yaml_upgrade import (
     WATER_USE_MIGRATION_MESSAGE,
     YamlUpgradeError,
@@ -497,6 +497,17 @@ def _protect_table_inputs(runcontrol: Path, output: Path) -> None:
                 _protect_input(path, output)
 
 
+def _refuse_observed_soil_moisture(df_state: pd.DataFrame) -> None:
+    """Refuse tables whose xsmd observations the converter cannot carry over."""
+    column = (bridge_columns("ModelPhysics")["soil_moisture"], "0")
+    if df_state[column].ne(0).any():
+        raise click.ClickException(
+            "Tables with observed soil moisture (SMDMethod 1 or 2) cannot be converted "
+            "yet, with or without --forcing. Set SMDMethod to 0 to convert the rest, "
+            "then select observed soil moisture in the new configuration by hand."
+        )
+
+
 @dataclass
 class _BuiltConfiguration:
     """A configuration built from tables or a df_state, before it is written."""
@@ -504,7 +515,7 @@ class _BuiltConfiguration:
     config: SUEWSConfig
     df_state: pd.DataFrame
     warnings: list[str]
-    # Tables and older df_state layouts come with forcing that gives Wuh in m3.
+    # Tables and the df_state of a release come with forcing that gives Wuh in m3.
     wuh_in_m3: bool
 
 
@@ -596,7 +607,7 @@ def _build_configuration(
             # Check version and convert if needed
             version = detect_df_state_version(df_state)
             click.echo(f"  Detected format: {version}")
-            wuh_in_m3 = version != "current"
+            wuh_in_m3 = state_predates_depths(df_state)
 
             if version == "old":
                 click.echo("  Converting from old format to current...")
@@ -625,6 +636,7 @@ def _build_configuration(
             )
 
             click.echo("Creating YAML configuration...")
+            _refuse_observed_soil_moisture(df_state)
             try:
                 list_warnings.extend(_clamp_porosity_to_model_bounds(df_state))
                 config = SUEWSConfig.from_df_state(df_state)

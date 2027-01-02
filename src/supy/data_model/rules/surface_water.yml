@@ -9,6 +9,9 @@
     drain, so evaporation will be far too high and runoff far too low. Set drain_eq to
     1, 2 or 3, with drain_coef_1 and drain_coef_2.
   gives: doubt
+  code: land_cover.no_drainage_equation
+  category: LAND_COVER
+  reported_as: drainage_equation
   source: >-
     No paper. The model works out no drainage for any other number (drainage in
     suews_phys_waterdist.f95)
@@ -26,7 +29,13 @@
     land_cover.surface.waterdist: the shares of water that leave the surface add up to
     {land_cover.surface.water_shares_total}, but have to add up to 1. Correct the wrong
     ones.
+  suggestion: >-
+    Route water only to the destinations this surface owns, with fractions in [0, 1]
+    summing to 1.0 on an active surface
   gives: cannot run
+  code: land_cover.water_routing
+  category: LAND_COVER
+  reported_as: water_distribution_routing
   source: >-
     No paper. All the water that leaves a surface goes somewhere. The present check lets
     0.00001 pass
@@ -47,7 +56,14 @@
     {land_cover.surface.water_shares_out_of_place} of its shares. A surface sends no
     water to itself, only paved surfaces and buildings send some to runoff, and only the
     others send some to soilstore. Take these shares out or set them to 0.
+  suggestion: >-
+    Route water only to the destinations this surface owns, with fractions in [0, 1]
+    summing to 1.0 on an active surface
   gives: cannot run
+  code: land_cover.water_routing
+  category: LAND_COVER
+  reported_as: water_distribution_routing
+  reported_at: waterdist
   source: >-
     No paper. The model has no use for these shares (WATER_DISTRIBUTION_REQUIRED in
     hydro.py)
@@ -64,6 +80,9 @@
     be below 0. It is the depth of water above which the surface counts as fully wet.
     Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. A depth of water below 0 has no meaning. The model does not stop at one,
     but its results are wrong
@@ -80,6 +99,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. A depth or a speed of water below 0 has no meaning. The model does not
     stop at one, but its results are wrong
@@ -99,6 +121,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. With a coefficient below 0 a surface would gain water by drainage. The
     model does not stop at one, but its results are wrong. It reads them for drainage
@@ -119,6 +144,9 @@
     {name} is {value} mm, but it cannot be below 0. It is the most water that the water
     surface can hold. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. A depth of water below 0 has no meaning. The model does not stop at one,
     but its results are wrong
@@ -136,6 +164,10 @@
     {name} is missing or empty. The model works out how the surface drains from it. Give
     drain_eq, drain_coef_1, drain_coef_2, store_min, store_max and store_cap.
   gives: cannot run
+  code: field.missing
+  category: LAND_COVER
+  reported_as: drainage_coefficients
+  reported_at: storage_drain_params
   source: >-
     No paper. The model has no drainage of its own for a surface. A block that leaves
     out drain_eq alone takes the usual one. Open water has no drainage
@@ -154,7 +186,13 @@
   message: >-
     land_cover.water.waterdist: open water does not send its water to other surfaces.
     Take the block out.
+  suggestion: >-
+    Route water only to the destinations this surface owns, with fractions in [0, 1]
+    summing to 1.0 on an active surface
   gives: cannot run
+  code: land_cover.water_routing
+  category: LAND_COVER
+  reported_as: water_distribution_routing
   source: No paper. A file with it cannot be loaded, as the model has no use for it
   passes:
   - land_cover.water.sfr: 0.14

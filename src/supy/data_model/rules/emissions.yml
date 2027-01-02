@@ -6,6 +6,9 @@
     (traffic per head of population). Look at the units of the traffic rates and choose
     the one that matches.
   gives: cannot run
+  code: value.not_allowed
+  category: EMISSIONS
+  reported_as: traffic_rate_basis
   source: The model stops for any other number. No paper.
   passes:
   - {emissions: {heat: L11, co2: {anthropogenic: detailed}}, anthropogenic_emissions.co2.type_traffic_rate: 2}
@@ -25,6 +28,9 @@
     Only one of the two days of daylight saving time is given. Give both startdls and
     enddls as days of the year, or neither for no daylight saving time.
   gives: cannot run
+  code: geography.dls_incomplete
+  category: GEOGRAPHY
+  reported_as: geographic
   source: The model needs both days to move the clock forward and back. No paper.
   passes:
   - {anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
@@ -39,7 +45,13 @@
   message: >-
     {name} is day {value}, but the year in which the run starts has only
     {days_in_year} days.
+  suggestion: >-
+    Set an integer day of year between 1 and {days_in_year}, or omit both startdls and
+    enddls to disable daylight saving
   gives: cannot run
+  code: value.out_of_range
+  category: GEOGRAPHY
+  reported_as: geographic
   source: The calendar. No paper.
   passes:
   - {model.control.start_time: '2011-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
@@ -59,6 +71,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. These are heat released and numbers of people. The model calculates on with
     a negative one and gives a wrong result
@@ -78,6 +93,9 @@
     ahprof_24hr has {anthropogenic_emissions.heat.ahprof_24hr[i]} in one of its hours, but
     it says how much heat is released in an hour and cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. The model calculates on with a negative one and gives a wrong heat release
   passes:
@@ -103,6 +121,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. These are emissions for each vehicle, person or unit of heat, and the
     traffic. The model calculates on with a negative one and gives a wrong result

@@ -5,6 +5,9 @@
     {all_sites.same_gridiv} sites have the same gridiv. Give each site a number of its
     own.
   gives: cannot run
+  code: site.duplicate_gridiv
+  category: SITE
+  reported_as: site_gridiv_unique
   source: >-
     No paper. The results and the saved state of a site are found by this number
     (_check_unique_grid_ids in readiness.py). A site without gridiv has the number 1
@@ -21,7 +24,13 @@
     The sites have {all_sites.different_soils} different soils, but the forcing file has
     one measured soil moisture for all of them. Give all sites the same layer
     (soil_observation) and the same mean soil store, or run them one by one.
+  suggestion: >-
+    Make soil_observation and the land-cover soil stores agree, or use soil_moisture:
+    modelled
   gives: cannot run
+  code: soil_observation.inconsistent
+  category: SOIL_OBSERVATION
+  reported_as: soil_observation_consistency
   source: >-
     No paper. The measured soil moisture is turned into water in the soil with the depth
     and the store of the site, so one series cannot fit two soils. As in the present

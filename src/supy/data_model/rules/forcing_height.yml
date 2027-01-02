@@ -7,6 +7,9 @@
     model gives a friction velocity higher than is measured above buildings or plants.
     Correct z, zdm_in or z0m_in.
   gives: cannot run
+  code: value.wrong_order
+  category: SITE
+  reported_as: forcing_height_above_roughness
   source: >-
     Raupach (1994), doi:10.1007/BF00709229, p. 214: the friction velocity reaches at
     most about 0.3 of the wind speed, at the top of dense canopies. The neutral wind
@@ -36,6 +39,8 @@
     Correct z, or the heights and land cover of the buildings and trees, or with
     macdonald their frontal area index.
   gives: cannot run
+  code: forcing.height_below_canopy
+  category: SITE
   source: >-
     as for forcing_height_above_given_roughness: Raupach (1994),
     doi:10.1007/BF00709229, p. 214, and Roth (2000), doi:10.1002/qj.49712656409,
@@ -52,7 +57,12 @@
     z ({z} m) is too low: forcing data must come from above {canopy_height} m. This
     is the mean height of the buildings and trees, where open crowns count for less,
     or 2 m where that is lower. Correct z or the heights.
+  suggestion: >-
+    Increase z above effective RSL canopy height {canopy_height} m.
   gives: cannot run
+  code: forcing.height_below_canopy
+  category: FORCING
+  reported_as: forcing_height
   source: >-
     suews_phys_rslprof.f95: the run stops at or below this height
   passes:
@@ -77,7 +87,13 @@
     {land_cover.bldgs.height} m high on average. Up to about roof level the wind
     follows the nearest buildings, not the neighbourhood. Correct z or the building
     height.
+  suggestion: >-
+    Increase z above mean building height {land_cover.bldgs.height} (recommended >=
+    {usual_height.above_mean.lowest} for sfr={land_cover.bldgs.sfr}).
   gives: cannot run
+  code: forcing.height_below_canopy
+  category: FORCING
+  reported_as: forcing_height
   source: >-
     Roth (2000), doi:10.1002/qj.49712656409, Table 1: up to about roof level the flow
     is dominated by the immediate surroundings. That the mean height is the limit is
@@ -97,7 +113,13 @@
     z ({z} m) is low for buildings of this height: forcing data usually come from
     {usual_height.above_mean.lowest} m or higher, where the wind no longer follows
     single buildings. Check z and the building height.
+  suggestion: >-
+    Increase z to >= {usual_height.above_mean.lowest} (mean building
+    height={land_cover.bldgs.height}, sfr={land_cover.bldgs.sfr})
   gives: doubt
+  code: forcing.height_unusual
+  category: FORCING
+  reported_as: forcing_height
   source: >-
     practice in SUEWS, 1.5 to 2 building heights; no paper on record
   passes:
@@ -113,7 +135,13 @@
     single buildings. Check z and the height of the tallest building:
     archetype_height in building_archetype with STEBBS, height in vertical_layers
     with SPARTACUS.
+  suggestion: >-
+    Increase z to >= {usual_height.above_tallest.lowest} (max building
+    height={taller_building}, sfr={land_cover.bldgs.sfr}).
   gives: doubt
+  code: forcing.height_unusual
+  category: FORCING
+  reported_as: forcing_height
   source: >-
     practice in SUEWS, 1.5 to 2 building heights; no paper on record
   passes:
@@ -135,7 +163,13 @@
     z ({z} m) is high for buildings of this height: forcing data usually come from
     {usual_height.above_mean.highest} m or lower. Check z and the building height;
     trees are not counted here.
+  suggestion: >-
+    Reduce z to <= {usual_height.above_mean.highest} (mean building
+    height={land_cover.bldgs.height}).
   gives: doubt
+  code: forcing.height_unusual
+  category: FORCING
+  reported_as: forcing_height
   source: practice in SUEWS, 5 building heights; no paper on record
   passes:
   - z: 40

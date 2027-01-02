@@ -6,7 +6,12 @@
     The lowest porosity of the deciduous trees
     ({land_cover.dectr.porosity_min_deciduous}) has to be below the highest
     ({land_cover.dectr.porosity_max_deciduous}). Check that the two were not swapped.
+  suggestion: >-
+    Set 0.1 <= porosity_min_deciduous < porosity_max_deciduous <= 0.9
   gives: cannot run
+  code: value.wrong_order
+  category: LAND_COVER
+  reported_as: deciduous_porosity_range
   source: >-
     No paper. The model lets the porosity go from the highest value to the lowest as the
     leaves grow (update_Veg in suews_phys_dailystate.f95). Without deciduous trees no
@@ -32,7 +37,13 @@
     There are evergreen trees at this site, but height_evergreen_tree is
     {land_cover.evetr.height_evergreen_tree} m. Give their mean height, or set
     land_cover.evetr.sfr to 0 if there are none.
+  suggestion: >-
+    Set evetr.height_evergreen_tree to the mean evergreen trees height in metres, or set
+    evetr.sfr to 0 if there are no evergreen trees.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site has a height. The model works out the mean
     height of buildings and trees from it, weighted by the fractions
@@ -53,7 +64,13 @@
     There are deciduous trees at this site, but height_deciduous_tree is
     {land_cover.dectr.height_deciduous_tree} m. Give their mean height, or set
     land_cover.dectr.sfr to 0 if there are none.
+  suggestion: >-
+    Set dectr.height_deciduous_tree to the mean deciduous trees height in metres, or set
+    dectr.sfr to 0 if there are no deciduous trees.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site has a height. The model works out the mean
     height of buildings and trees from it, weighted by the fractions
@@ -70,7 +87,14 @@
     There are evergreen trees at this site, but fai_evergreen_tree is
     {land_cover.evetr.fai_evergreen_tree}. Give their frontal area index, set
     land_cover.evetr.sfr to 0 if there are none, or use frontal_area_index: modelled.
+  suggestion: >-
+    Set evetr.fai_evergreen_tree to the frontal area index of the evergreen trees, set
+    evetr.sfr to 0 if there are no evergreen trees, or use frontal_area_index: modelled
+    to let SUEWS estimate it.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site also stands in the wind. With
     frontal_area_index: observed the model takes the value as given
@@ -91,7 +115,14 @@
     There are deciduous trees at this site, but fai_deciduous_tree is
     {land_cover.dectr.fai_deciduous_tree}. Give their frontal area index, set
     land_cover.dectr.sfr to 0 if there are none, or use frontal_area_index: modelled.
+  suggestion: >-
+    Set dectr.fai_deciduous_tree to the frontal area index of the deciduous trees, set
+    dectr.sfr to 0 if there are no deciduous trees, or use frontal_area_index: modelled
+    to let SUEWS estimate it.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: morphology
   source: >-
     No paper. What covers part of the site also stands in the wind. With
     frontal_area_index: observed the model takes the value as given
@@ -114,6 +145,9 @@
     with macdonald. Give the frontal area of the trees divided by the area of the whole
     site, or use frontal_area_index: modelled.
   gives: doubt
+  code: land_cover.frontal_area
+  category: LAND_COVER
+  reported_as: macdonald_tree_frontal_area
   source: >-
     No paper for the factor of three. The usual shape is the one that the model takes
     with frontal_area_index: modelled, 1.655 times the fraction of the trees
@@ -145,6 +179,9 @@
     with macdonald. Give the frontal area of the trees divided by the area of the whole
     site, or use frontal_area_index: modelled.
   gives: doubt
+  code: land_cover.frontal_area
+  category: LAND_COVER
+  reported_as: macdonald_tree_frontal_area
   source: >-
     No paper for the factor of three. The usual shape is the one that the model takes
     with frontal_area_index: modelled, 1.655 times the fraction of the trees
@@ -168,7 +205,13 @@
   message: >-
     {name}, the highest leaf area index, is {value}. Give a value above 0, or set the
     sfr of the surface to 0 if the site does not have it.
+  suggestion: >-
+    Supply a positive lai_max (in m2 m-2), or set surface.sfr to 0 if this vegetation
+    type is absent
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_lai_max_positive
   source: >-
     No paper. The model divides the leaf area index by the highest one, for the
     conductance and the uptake of CO2 (suews_phys_resist.f95,
@@ -190,7 +233,12 @@
     land_cover.surface.lai.lai_min, the lowest leaf area index
     ({land_cover.surface.lai.lai_min}), is above the highest, lai_max
     ({land_cover.surface.lai.lai_max}). Check that the two were not swapped.
+  suggestion: >-
+    Set lai_min <= lai_max
   gives: doubt
+  code: value.wrong_order
+  category: LAND_COVER
+  reported_as: land_cover_parameters_present
   source: >-
     No paper. The model lets the leaves grow and fall between the two values
     (suews_phys_dailystate.f95)
@@ -214,6 +262,9 @@
     of almost no leaves is too large to calculate. Raise lai_min to at least 0.001, or
     check growth_lai, and senescence_lai if that is below 0 too.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_lai_min_positive
   source: >-
     No paper for the 0.001, which lies far below real values. The leaf area at the end
     of each day is at least lai_min, and the next day starts from it (calculate_lai in
@@ -242,6 +293,9 @@
     of almost no leaves is too large to calculate. Raise lai_id to at least 0.001, or
     check growth_lai, and senescence_lai if that is below 0 too.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_lai_min_positive
   source: >-
     No paper for the 0.001, which lies far below real values. Leaves can grow or fall on
     the first day already (calculate_lai in suews_phys_lai.f95)
@@ -266,6 +320,9 @@
     negative power of almost no leaves is too large to calculate. Raise lai_min to at
     least 0.001, or check senescence_lai.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_lai_min_positive
   source: >-
     No paper for the 0.001, which lies far below real values. The leaf area at the end
     of each day is at least lai_min, and the next day starts from it (calculate_lai in
@@ -298,6 +355,9 @@
     fall, and a negative power of almost no leaves is too large to calculate. Raise
     lai_id to at least 0.001, or check senescence_lai.
   gives: cannot run
+  code: value.out_of_range
+  category: LAND_COVER
+  reported_as: vegetation_lai_min_positive
   source: >-
     No paper for the 0.001, which lies far below real values. Leaves can grow or fall on
     the first day already (calculate_lai in suews_phys_lai.f95)
@@ -320,6 +380,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. These numbers scale how easily water leaves the plants. The model does not
     stop at one below 0, but its results are wrong
@@ -335,6 +398,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. It is the highest speed at which water vapour leaves the leaves. The model
     does not stop at one below 0, but its results are wrong
@@ -350,6 +416,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. With a number below 0 plants would give off CO2 in the light or take it up
     as they breathe. The model does not stop at one, but its results are wrong

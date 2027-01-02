@@ -8,6 +8,9 @@
     ({vertical_layers.height[i]} m). Correct vertical_layers.height, which goes from 0
     at the ground upwards.
   gives: cannot run
+  code: value.wrong_order
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. SPARTACUS takes the thickness of a layer from these two heights
     (canopy_props%dz in suews_phys_spartacus.f95), and it has to be above 0 (gh#3081).
@@ -34,6 +37,9 @@
     from 0 at the ground. Correct vertical_layers.building_frac or veg_frac: in each
     layer the two add up to at most 1.
   gives: cannot run
+  code: spartacus.fraction_sum
+  category: PHYSICS
+  reported_as: spartacus_geometry
   source: >-
     No paper. They are parts of one area. SPARTACUS goes on with only as many plants as
     the buildings leave room for, not with those given (frac in radsurf_urban_sw.F90).

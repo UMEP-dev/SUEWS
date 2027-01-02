@@ -5,6 +5,9 @@
     z0m_in ({z0m_in} m) is usually smaller than zdm_in ({zdm_in} m). Check that the
     two were not swapped. On a site without buildings and trees this can be right.
   gives: doubt
+  code: value.wrong_order
+  category: SITE
+  reported_as: roughness_length_order
   source: >-
     Grimmond and Oke (1999), doi:10.1175/1520-0450(1999)038<1262:APOUAD>2.0.CO;2,
     Fig. 1a: over buildings and trees the roughness length stays below half of the
@@ -24,6 +27,9 @@
     their frontal area index is zero. Correct the land cover, the frontal area index or
     the porosity of the trees, or choose another roughness_length_momentum.
   gives: cannot run
+  code: scheme.incompatible
+  category: MODEL_OPTIONS
+  reported_as: macdonald_roughness_length
   source: >-
     suews_phys_resist.f95: the run divides by the roughness length
   passes:

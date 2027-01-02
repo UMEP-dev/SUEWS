@@ -8,6 +8,9 @@
     SPARTACUS also wall_by_height and roof_by_height; no method uses the other parts.
     Leave the envelope out, or give its wall and roof and choose EHC for storage_heat.
   gives: doubt
+  code: field.unused_value
+  category: STRUCTURE
+  reported_as: building_envelope_unused
   source: No paper. This follows from which method reads which part
   passes:
   - storage_heat: ehc
@@ -35,6 +38,9 @@
     The number of entries in {name} is {value}, but nlayer is {vertical_layers.nlayer}.
     Give one list of material layers for each layer of vertical_layers, the lowest first.
   gives: cannot run
+  code: building.envelope_height_mismatch
+  category: STRUCTURE
+  reported_as: building_envelope_layers
   source: >-
     No paper. Entry i is for layer i of vertical_layers. Only EHC with SPARTACUS reads
     these lists. A number of layers that the run cannot have is told of nlayer itself
@@ -79,6 +85,9 @@
     In {name}, {value} layers of one wall, roof, window or floor are marked as
     insulation. Mark one layer of each at most.
   gives: doubt
+  code: building.several_insulation_layers
+  category: STRUCTURE
+  reported_as: building_envelope_layers
   source: >-
     No paper. The mark says which layer is the insulation of this part of the building.
     No method uses the mark yet, so the run goes ahead
@@ -112,6 +121,9 @@
     Each layer of vertical_layers needs one roof and one wall, also in initial_states.
     Check first whether the number of layers or the list is wrong.
   gives: cannot run
+  code: vertical_layers.dimension_mismatch
+  category: STRUCTURE
+  reported_as: vertical_layer_dimensions
   source: No paper. The model reads one roof and one wall for each layer
   passes:
   - net_radiation: {spartacus: {ldown: air}}
@@ -144,6 +156,9 @@
     conductivity, density or specific heat capacity is far too large or far too small.
     Correct it to a number of ordinary size.
   gives: cannot run
+  code: value.out_of_range
+  category: STRUCTURE
+  reported_as: building_envelope_layers
   source: >-
     No paper. EHC solves five layers that are worked out from these numbers, and there
     are none where a result has no finite value

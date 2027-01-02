@@ -9,7 +9,12 @@
     The irrigation season starts on day {irrigation.ie_start} of the year, after its last
     day, {irrigation.ie_end}. North of the equator the model then never irrigates. Check
     whether ie_start and ie_end were swapped.
+  suggestion: >-
+    Check if ie_start should be less than ie_end
   gives: doubt
+  code: irrigation.season_unusual
+  category: IRRIGATION
+  reported_as: irrigation
   source: >-
     No paper. North of the equator the model irrigates from the first day to the last of
     one year, and never where the first comes after the last (is_in_irrigation_season in
@@ -30,7 +35,12 @@
     The irrigation season runs from day {irrigation.ie_start} to day {irrigation.ie_end}
     of one year. South of the tropics the warm season runs over the new year, usually
     from November to March. Check whether ie_start and ie_end were swapped.
+  suggestion: >-
+    Check if ie_start should be greater than ie_end
   gives: doubt
+  code: irrigation.season_unusual
+  category: IRRIGATION
+  reported_as: irrigation
   source: >-
     No paper. South of the equator the model irrigates over the new year where the first
     day comes after the last (is_in_irrigation_season in suews_phys_dailystate.f95). As
@@ -52,7 +62,12 @@
     {name} is day {value} of the year. North of the tropics the irrigation season usually
     begins and ends from May to September (day 121 to day 273). Check that this day is
     meant.
+  suggestion: >-
+    Consider adjusting to warm season: May-September (DOY 121-273)
   gives: doubt
+  code: irrigation.season_unusual
+  category: IRRIGATION
+  reported_as: irrigation
   source: >-
     None. The days and the limit of 23.5 degrees are those of the present check.
   passes:
@@ -73,7 +88,12 @@
     {name} is day {value} of the year. South of the tropics the irrigation season usually
     begins and ends from November to March (day 305 to day 90). Check that this day is
     meant.
+  suggestion: >-
+    Consider adjusting to warm season: November-March (DOY 305-90)
   gives: doubt
+  code: irrigation.season_unusual
+  category: IRRIGATION
+  reported_as: irrigation
   source: >-
     None. The days and the limit of 23.5 degrees are those of the present check.
   passes:
@@ -90,7 +110,12 @@
   message: >-
     Only one of the two days of the irrigation season is given. Give both ie_start and
     ie_end as days of the year, or neither for no irrigation.
+  suggestion: >-
+    Set both to valid integer DOY (1-365/366) or both to null/None
   gives: cannot run
+  code: irrigation.window_incomplete
+  category: IRRIGATION
+  reported_as: irrigation
   source: The model needs both days to know the season (is_in_irrigation_season in suews_phys_dailystate.f95). No paper.
   passes:
   - {irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
@@ -106,7 +131,12 @@
   message: >-
     {name} is day {value}, but the year in which the run starts has only
     {days_in_year} days.
+  suggestion: >-
+    Valid range: 1-{days_in_year}, or null/None to disable
   gives: cannot run
+  code: value.out_of_range
+  category: IRRIGATION
+  reported_as: irrigation
   source: The calendar. No paper.
   passes:
   - {model.control.start_time: '2011-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 365}
@@ -125,7 +155,13 @@
     {name} is {value}. It says whether there is irrigation on this day of the week: 1 for
     yes, 0 for no. With any other number the model never irrigates on that day. Give the
     fraction of the properties that irrigate in irrigation.daywatper.
+  suggestion: >-
+    Set each weekday flag to 0 or 1, and give the fraction of properties irrigating in
+    irrigation.daywatper
   gives: cannot run
+  code: value.not_allowed
+  category: IRRIGATION
+  reported_as: irrigation_weekday_flags
   source: >-
     No paper. The model irrigates on a day only where its switch is exactly 1 (DayWat in
     suews_phys_dailystate.f95)
@@ -147,6 +183,9 @@
   message: >-
     {name} is {value}, but it cannot be below 0. Correct it.
   gives: cannot run
+  code: value.out_of_range
+  category: PHYSICS
+  reported_as: numbers_not_negative
   source: >-
     No paper. These are an amount of water and fractions of the properties that irrigate.
     The model calculates on with a negative one and gives a wrong water use
